@@ -1,5 +1,5 @@
 {
-  "name": "VOS Condomínios - CRM & ERP",
+  "name": "CRM VOS CONDO",
   "description": "Sistema integrado de Gestão Comercial (CRM), Operação Condominial (ERP) e Tesouraria para VOS Condomínios.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
