@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Condominio, Inadimplente, TarefaGantt, TarefaEquipe, Fornecedor, UserProfile } from '../../types';
 import { calcularSaudeCondominio, formatarMoeda } from '../../utils/pricingEngine';
+import { saveDocumentToFirestore, deleteDocumentFromFirestore } from '../../lib/firebase';
 import { CondominioModal } from './CondominioModal';
+import TemplatesRelatorioModal from './TemplatesRelatorioModal';
 import { InadimplenciaSection } from './InadimplenciaSection';
 import { GanttSection } from './GanttSection';
 import { TasksSection } from './TasksSection';
@@ -12,7 +14,7 @@ import { HealthScoreSection } from './HealthScoreSection';
 import { MoradoresSpreadsheetSection } from './MoradoresSpreadsheetSection';
 import { SindicoBotModule } from '../chat/SindicoBotModule';
 import { ParkingRentalModule } from '../parking/ParkingRentalModule';
-import { Table, Plus, Download, Upload, Search, Edit3, Trash2, Eye, EyeOff, Activity, ShieldCheck, FileSpreadsheet } from 'lucide-react';
+import { Plus, Download, Search, Edit3, Trash2, Eye, EyeOff, FileSpreadsheet, Settings, Percent, Clock, Award, CalendarRange, BarChart3 } from 'lucide-react';
 
 interface ERPModuleProps {
   condominios: Condominio[];
@@ -48,12 +50,19 @@ export const ERPModule: React.FC<ERPModuleProps> = ({
   const [editingCondo, setEditingCondo] = useState<Condominio | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
+  const [perfilSubTab, setPerfilSubTab] = useState<'planilha' | 'configuracoes'>('planilha');
+  const [indicadoresSubTab, setIndicadoresSubTab] = useState<'inadimplencia' | 'sla' | 'mandato' | 'obras'>('inadimplencia');
+  const [condoConfigId, setCondoConfigId] = useState<string>('');
+  const [isTemplatesModalOpen, setIsTemplatesModalOpen] = useState(false);
+
+  const condoConfigSelecionado = condoConfigId ? condominios.find((c) => c.id === condoConfigId) || null : null;
 
   const togglePassword = (id: string) => {
     setRevealedPasswords((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   const handleSaveCondo = (condo: Condominio) => {
+    saveDocumentToFirestore('condominios', condo);
     setCondominios((prev) => {
       const exists = prev.some((c) => c.id === condo.id);
       if (exists) {
@@ -77,6 +86,7 @@ export const ERPModule: React.FC<ERPModuleProps> = ({
 
   const confirmarExclusaoCondo = () => {
     if (condoParaExcluir) {
+      deleteDocumentFromFirestore('condominios', condoParaExcluir.id);
       setCondominios((prev) => prev.filter((c) => c.id !== condoParaExcluir.id));
       setCondoParaExcluir(null);
     }
@@ -181,9 +191,51 @@ export const ERPModule: React.FC<ERPModuleProps> = ({
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
-      {/* SubTab 1: Cadastro Planilha */}
-      {subTab === 'cadastro' && (
-        <div className="space-y-6">
+      {/* SubTab 1: Perfil de Clientes (Somente VOS Adm) */}
+      {subTab === 'cadastro' && currentUser.role === 'vos_adm' && (
+        <div className="space-y-8">
+          {/* Banner Editorial Verde VOS + Seletor de Sub-abas internas */}
+          <div className="vos-flyer-green p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <span className="text-[10px] font-extrabold uppercase tracking-widest text-emerald-300 block mb-1">
+                Controle e Operação • Carteira Ativa
+              </span>
+              <h2 className="text-lg sm:text-xl font-black text-white">Perfil de Clientes</h2>
+              <p className="text-xs text-emerald-100/80 mt-0.5">
+                Alterne entre a Planilha de Condomínios e as Configurações Avançadas & Base de Moradores
+              </p>
+            </div>
+
+            <div className="bg-[#122215]/80 p-1.5 rounded-2xl border border-emerald-700/60 inline-flex flex-wrap items-center gap-1.5 self-start md:self-auto">
+              <button
+                type="button"
+                onClick={() => setPerfilSubTab('planilha')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+                  perfilSubTab === 'planilha'
+                    ? 'bg-white text-[#1c3220] shadow-sm'
+                    : 'text-emerald-100 hover:bg-[#1e3b23] hover:text-white'
+                }`}
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Planilha de Condomínios</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPerfilSubTab('configuracoes')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+                  perfilSubTab === 'configuracoes'
+                    ? 'bg-white text-[#1c3220] shadow-sm'
+                    : 'text-emerald-100 hover:bg-[#1e3b23] hover:text-white'
+                }`}
+              >
+                <Settings className="w-4 h-4" />
+                <span>Configurações</span>
+              </button>
+            </div>
+          </div>
+
+          {perfilSubTab === 'planilha' && (
+            <div className="vos-flyer-offwhite p-5 sm:p-6 space-y-6">
           {/* Top Bar Actions */}
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
             <div>
@@ -407,17 +459,180 @@ export const ERPModule: React.FC<ERPModuleProps> = ({
             </div>
           </div>
 
-          {/* Base de Unidades, Moradores, Proprietários e Vagas (Importação de Tabela Excel) */}
-          <MoradoresSpreadsheetSection
-            condominios={condominios}
-            setCondominios={setCondominios}
-          />
+          {/* Compliance e Laudos Técnicos na página Planilha de Condomínios */}
+          <div className="vos-flyer-white p-5 sm:p-6">
+            <CompliancePanel condominios={condominios} />
+          </div>
+            </div>
+          )}
 
-          <CompliancePanel condominios={condominios} />
+          {perfilSubTab === 'configuracoes' && (
+            <div className="space-y-8">
+              {/* Bloco 1 (Flyer Branco): Configurações Avançadas & Templates de Relatório (Expande ao selecionar condomínio) */}
+              <div className="vos-flyer-white p-5 sm:p-6 space-y-4 transition-all">
+                <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${condoConfigSelecionado ? 'border-b border-slate-100 pb-4' : ''}`}>
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 bg-[#2d5a32] text-white rounded-xl shadow-xs">
+                      <Settings className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-bold text-[#1c3220]">Configurações Avançadas • Templates de Relatório</h3>
+                      <p className="text-xs text-slate-500">
+                        {condoConfigSelecionado
+                          ? 'Configurações expandidas para o condomínio selecionado. Selecione a opção vazia para recolher.'
+                          : 'Selecione um condomínio ao lado para expandir e configurar os templates de relatório.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <select
+                    value={condoConfigId}
+                    onChange={(e) => setCondoConfigId(e.target.value)}
+                    className="p-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 bg-white focus:ring-2 focus:ring-[#2d5a32] sm:w-80 cursor-pointer"
+                  >
+                    <option value="">-- Selecione um condomínio (Recolhido) --</option>
+                    {condominios.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        [{c.id}] {c.nome} ({c.unidades} un)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {condoConfigSelecionado && (
+                  <div key={condoConfigSelecionado.id}>
+                    <TemplatesRelatorioModal
+                      inline={true}
+                      isOpen={true}
+                      onClose={() => setCondoConfigId('')}
+                      templatesRelatorio={condoConfigSelecionado.templatesRelatorio}
+                      onSave={(newTemplates) => {
+                        const atualizado = { ...condoConfigSelecionado, templatesRelatorio: newTemplates };
+                        saveDocumentToFirestore('condominios', atualizado);
+                        setCondominios((prev) =>
+                          prev.map((c) =>
+                            c.id === condoConfigSelecionado.id ? atualizado : c
+                          )
+                        );
+                      }}
+                      condominioName={condoConfigSelecionado.nome}
+                      quantidadeUnidades={condoConfigSelecionado.unidades}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Bloco 2 (Flyer Off-White): Base de Unidades, Moradores, Proprietários & Vagas */}
+              <div className="vos-flyer-offwhite p-5 sm:p-6">
+                <MoradoresSpreadsheetSection
+                  condominios={condominios}
+                  setCondominios={setCondominios}
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* SubTab 2: Inadimplência */}
+      {/* SubTab: Indicadores do Condomínio (Somente VOS Adm) */}
+      {currentUser.role === 'vos_adm' &&
+        (subTab === 'indicadores' ||
+          subTab === 'cs_inadimplencia' ||
+          subTab === 'health_score' ||
+          subTab === 'cs_sla' ||
+          subTab === 'cs_mandato' ||
+          subTab === 'gantt') && (
+        <div className="space-y-8">
+          <div className="vos-flyer-green p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-white/15 text-emerald-200 rounded-xl border border-white/15 shadow-xs">
+                <BarChart3 className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-[10px] font-extrabold uppercase tracking-widest text-emerald-300 block">
+                  Controle e Operação • Painel Analítico
+                </span>
+                <h2 className="text-lg font-black text-white">Indicadores do Condomínio</h2>
+                <p className="text-xs text-emerald-100/80">
+                  Acompanhamento de inadimplência, SLA de chamados, mandato do síndico e cronograma de obras
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 bg-[#122215]/80 p-1.5 rounded-2xl border border-emerald-700/60">
+              <button
+                type="button"
+                onClick={() => setIndicadoresSubTab('inadimplencia')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                  indicadoresSubTab === 'inadimplencia'
+                    ? 'bg-white text-[#1c3220] shadow-xs'
+                    : 'text-emerald-100 hover:bg-[#1e3b23] hover:text-white'
+                }`}
+              >
+                <Percent className="w-3.5 h-3.5" />
+                <span>Inadimplência (uCondo)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIndicadoresSubTab('sla')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                  indicadoresSubTab === 'sla'
+                    ? 'bg-white text-[#1c3220] shadow-xs'
+                    : 'text-emerald-100 hover:bg-[#1e3b23] hover:text-white'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>SLA de Chamados</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIndicadoresSubTab('mandato')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                  indicadoresSubTab === 'mandato'
+                    ? 'bg-white text-[#1c3220] shadow-xs'
+                    : 'text-emerald-100 hover:bg-[#1e3b23] hover:text-white'
+                }`}
+              >
+                <Award className="w-3.5 h-3.5" />
+                <span>Mandato do Síndico</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIndicadoresSubTab('obras')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                  indicadoresSubTab === 'obras'
+                    ? 'bg-white text-[#1c3220] shadow-xs'
+                    : 'text-emerald-100 hover:bg-[#1e3b23] hover:text-white'
+                }`}
+              >
+                <CalendarRange className="w-3.5 h-3.5" />
+                <span>Cronograma de Obras</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="vos-flyer-white p-5 sm:p-6">
+            {indicadoresSubTab === 'inadimplencia' && (
+              <HealthScoreSection mode="inadimplencia" condominios={condominios} />
+            )}
+            {indicadoresSubTab === 'sla' && (
+              <HealthScoreSection mode="sla" condominios={condominios} />
+            )}
+            {indicadoresSubTab === 'mandato' && (
+              <HealthScoreSection mode="mandato" condominios={condominios} />
+            )}
+            {indicadoresSubTab === 'obras' && (
+              <GanttSection
+                tarefas={tarefasGantt}
+                setTarefas={setTarefasGantt}
+                condominios={condominios}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SubTab 2: Inadimplência (legado) */}
       {subTab === 'inadimplencia' && (
         <InadimplenciaSection
           inadimplentes={inadimplentes}
@@ -426,49 +641,23 @@ export const ERPModule: React.FC<ERPModuleProps> = ({
         />
       )}
 
-      {/* SubTab 3: Gantt */}
-      {subTab === 'gantt' && (
-        <GanttSection
-          tarefas={tarefasGantt}
-          setTarefas={setTarefasGantt}
-          condominios={condominios}
-        />
-      )}
-
-      {/* SubTab 4: Tarefas Equipe */}
-      {subTab === 'tarefas' && (
-        <TasksSection
-          tarefas={tarefasEquipe}
-          setTarefas={setTarefasEquipe}
-          condominios={condominios}
-        />
-      )}
-
-      {/* SubTab 5: Fornecedores & Ranking */}
-      {subTab === 'fornecedores' && (
+      {/* SubTab 5: Fornecedores & Ranking (VOS Adm e Síndico) */}
+      {subTab === 'fornecedores' && (currentUser.role === 'vos_adm' || currentUser.role === 'sindico') && (
         <FornecedoresSection
           fornecedores={fornecedores}
           setFornecedores={setFornecedores}
           condominios={condominios}
+          currentUser={currentUser}
         />
       )}
 
-      {/* SubTab 6: Relatórios Financeiros e Rateio */}
-      {subTab === 'relatorios' && (
+      {/* SubTab 6: Relatórios Financeiros e Rateio (Somente VOS Adm) */}
+      {subTab === 'relatorios' && currentUser.role === 'vos_adm' && (
         <RelatoriosSection condominios={condominios} />
       )}
 
-      {/* SubTabs Customer Success Separados em 4 Módulos */}
-      {(subTab === 'cs_inadimplencia' || subTab === 'health_score') && (
-        <HealthScoreSection mode="inadimplencia" condominios={condominios} />
-      )}
-      {subTab === 'cs_sla' && (
-        <HealthScoreSection mode="sla" condominios={condominios} />
-      )}
-      {subTab === 'cs_mandato' && (
-        <HealthScoreSection mode="mandato" condominios={condominios} />
-      )}
-      {subTab === 'cs_nps' && (
+      {/* PULSE VOS (Somente VOS Adm) */}
+      {subTab === 'cs_nps' && currentUser.role === 'vos_adm' && (
         <HealthScoreSection mode="nps" condominios={condominios} />
       )}
 

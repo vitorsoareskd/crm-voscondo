@@ -21,7 +21,9 @@ import {
 import {
   subscribeToCollection,
   saveCollectionToFirestore,
-  clearFirestoreCollection
+  clearFirestoreCollection,
+  deleteDocumentFromFirestore,
+  setBulkFirestoreSyncEnabled
 } from './lib/firebase';
 import { Condominio, ServicoExtra, Inadimplente, TarefaGantt, TarefaEquipe, Fornecedor, Porquinho, TransacaoExtrato, ProjecaoItem, UserProfile, UserRole } from './types';
 import { Header } from './components/Header';
@@ -34,9 +36,9 @@ export default function App() {
   // Authentication State - Always require lock screen on initial app load / page link visit
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<UserProfile>(MOCK_PROFILES.vos_adm);
+  const [authenticatedRole, setAuthenticatedRole] = useState<UserRole | null>(null);
 
   // Clear any old persisted auth token from localStorage to guarantee lock screen on fresh access
-  // Exception: if a resident opens the direct WhatsApp Bot Self-Service link (?bot=1 or #bot), open the Chatbot directly
   const [isDirectBotMode] = useState<boolean>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -48,13 +50,7 @@ export default function App() {
 
   useEffect(() => {
     localStorage.removeItem('vos_authenticated');
-    if (isDirectBotMode) {
-      setCurrentUser(MOCK_PROFILES.morador);
-      setIsAuthenticated(true);
-      setActiveTab('erp');
-      setSubTab('chatbot');
-    }
-  }, [isDirectBotMode]);
+  }, []);
 
   // Navigation
   const [activeTab, setActiveTab] = useState<'crm' | 'erp' | 'treasury'>('crm');
@@ -62,29 +58,35 @@ export default function App() {
 
   const handleLoginSuccess = (user: UserProfile) => {
     setCurrentUser(user);
+    setAuthenticatedRole(user.role);
+    setBulkFirestoreSyncEnabled(user.role === 'vos_adm');
     setIsAuthenticated(true);
     if (user.role === 'morador') {
       setActiveTab('erp');
-      setSubTab('vagas');
+      setSubTab(isDirectBotMode ? 'chatbot' : 'vagas');
     } else if (user.role === 'sindico') {
       setActiveTab('erp');
-      setSubTab('cadastro');
+      setSubTab('chatbot');
     } else {
       setActiveTab('crm');
-      setSubTab('orcamentos');
+      setSubTab(isDirectBotMode ? 'chatbot' : 'orcamentos');
+      if (isDirectBotMode) setActiveTab('erp');
     }
   };
 
   const handleSwitchRole = (role: UserRole) => {
+    // Somente quem autenticou originalmente como VOS Adm pode simular outros perfis
+    if (authenticatedRole !== 'vos_adm') return;
     const newProfile = MOCK_PROFILES[role];
     setCurrentUser(newProfile);
+    setBulkFirestoreSyncEnabled(role === 'vos_adm');
     if (role === 'morador') {
       setActiveTab('erp');
       setSubTab('vagas');
     } else if (role === 'sindico') {
       setActiveTab('erp');
-      if (!['cadastro', 'cs_inadimplencia', 'cs_sla', 'cs_mandato', 'cs_nps', 'chatbot', 'vagas', 'gantt', 'tarefas', 'fornecedores', 'relatorios'].includes(subTab)) {
-        setSubTab('cadastro');
+      if (!['chatbot', 'vagas', 'fornecedores'].includes(subTab)) {
+        setSubTab('chatbot');
       }
     }
   };
@@ -120,7 +122,7 @@ export default function App() {
 
   // One-time migration: import real SQLite database records and purge any fictional/mock records
   useEffect(() => {
-    const isRealDataMigrated = localStorage.getItem('vos_real_db_imported_v3') === 'true';
+    const isRealDataMigrated = localStorage.getItem('vos_real_db_imported_v5') === 'true';
     if (!isRealDataMigrated) {
       localStorage.removeItem('vos_data_cleared');
       // Purge fictional module caches in localStorage
@@ -129,26 +131,34 @@ export default function App() {
       localStorage.setItem('vos_health_score', JSON.stringify([]));
       localStorage.setItem('vos_chamados_bot', JSON.stringify([]));
       localStorage.setItem('vos_vagas_estacionamento', JSON.stringify([]));
+      localStorage.setItem('vos_saude_rendimentos', JSON.stringify([]));
+      localStorage.setItem('vos_saude_gastos', JSON.stringify([]));
+      localStorage.setItem('vos_eventos_agenda_contratos', JSON.stringify([]));
+      localStorage.setItem(STORAGE_KEYS.TRANSACOES_EXTRATO, JSON.stringify([]));
 
-      // Load real database records into localStorage and state
-      resetAllToInitialData();
-      setCondominios(CONDOMINIOS_INICIAIS);
-      setServicosExtras(SERVICOS_EXTRAS_INICIAIS);
-      setInadimplentes(INADIMPLENTES_INICIAIS);
-      setTarefasGantt(TAREFAS_GANTT_INICIAIS);
-      setTarefasEquipe(TAREFAS_EQUIPE_INICIAIS);
-      setFornecedores(FORNECEDORES_INICIAIS);
-      setPorquinhos(PORQUINHOS_INICIAIS);
-      setTransacoesExtrato(TRANSACOES_EXTRATO_INICIAIS);
-      setProjecaoItems(PROJECAO_ITEMS_INICIAIS);
+      // Remove fictional COND-100 ('VOS CONDO') from Firestore and keep only real condominiums
+      setCondominios((prev) => {
+        const filtrados = prev.filter((c) => c.id !== 'COND-100');
+        return filtrados.length > 0 ? filtrados : CONDOMINIOS_INICIAIS;
+      });
+      setTransacoesExtrato([]);
 
-      localStorage.setItem('vos_real_db_imported_v3', 'true');
+      deleteDocumentFromFirestore('condominios', 'COND-100').catch(() => {});
+      clearFirestoreCollection('saudeRendimentos').catch(() => {});
+      clearFirestoreCollection('saudeGastos').catch(() => {});
+      clearFirestoreCollection('transacoesExtrato').catch(() => {});
+
+      localStorage.setItem('vos_real_db_imported_v5', 'true');
     }
   }, []);
 
   // Firestore Subscriptions & Real-Time Sync
   useEffect(() => {
-    const unsubCondominios = subscribeToCollection<Condominio>('condominios', (data) => setCondominios(data), CONDOMINIOS_INICIAIS);
+    const unsubCondominios = subscribeToCollection<Condominio>(
+      'condominios',
+      (data) => setCondominios(data.filter((c) => c.id !== 'COND-100')),
+      CONDOMINIOS_INICIAIS
+    );
     const unsubServicos = subscribeToCollection<ServicoExtra>('servicosExtras', (data) => setServicosExtras(data), SERVICOS_EXTRAS_INICIAIS);
     const unsubInadimplentes = subscribeToCollection<Inadimplente>('inadimplentes', (data) => setInadimplentes(data), INADIMPLENTES_INICIAIS);
     const unsubTarefasGantt = subscribeToCollection<TarefaGantt>('tarefasGantt', (data) => setTarefasGantt(data), TAREFAS_GANTT_INICIAIS);
@@ -221,6 +231,7 @@ export default function App() {
     localStorage.removeItem('vos_authenticated');
     localStorage.removeItem('vos_user_email');
     sessionStorage.removeItem('vos_user_email');
+    setBulkFirestoreSyncEnabled(false);
     setIsAuthenticated(false);
   };
 
@@ -246,6 +257,17 @@ export default function App() {
       clearFirestoreCollection('porquinhos'),
       clearFirestoreCollection('transacoesExtrato'),
       clearFirestoreCollection('projecaoItems'),
+      clearFirestoreCollection('b2bLeads'),
+      clearFirestoreCollection('anotacoesCrm'),
+      clearFirestoreCollection('contratos'),
+      clearFirestoreCollection('eventosAgendaContratos'),
+      clearFirestoreCollection('servicosPrestados'),
+      clearFirestoreCollection('chamadosBot'),
+      clearFirestoreCollection('vagasEstacionamento'),
+      clearFirestoreCollection('complianceLaudos'),
+      clearFirestoreCollection('nfesEmitidas'),
+      clearFirestoreCollection('saudeRendimentos'),
+      clearFirestoreCollection('saudeGastos'),
     ]);
   };
 
@@ -277,27 +299,40 @@ export default function App() {
 
   // Render Lock Screen if not authenticated
   if (!isAuthenticated) {
-    return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
+    return <LoginScreen onLoginSuccess={handleLoginSuccess} condominios={condominios} />;
   }
 
-  return (
-    <div className="min-h-screen bg-[#f8faf6] text-slate-900 font-sans flex flex-col selection:bg-[#2d5a32] selection:text-white">
-      {/* App Navigation Header */}
-      <Header
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        subTab={subTab}
-        setSubTab={setSubTab}
-        currentUser={currentUser}
-        onSwitchRole={handleSwitchRole}
-        onLogout={handleLogout}
-        onClearData={handleClearData}
-        onResetData={handleResetData}
-      />
+  // Isolamento estrito de condomínio para Síndico e Morador (impede que dados de condomínios diferentes se misturem)
+  const condominiosVisiveis =
+    currentUser.role === 'vos_adm'
+      ? condominios
+      : condominios
+          .filter(
+            (c) =>
+              c.id === currentUser.condominioId ||
+              (currentUser.condominioNome &&
+                c.nome.toLowerCase().trim() === currentUser.condominioNome.toLowerCase().trim())
+          )
+          .map((c) => ({
+            ...c,
+            senhaBanco: undefined
+          }));
 
+  return (
+    <Header
+      activeTab={activeTab}
+      setActiveTab={setActiveTab}
+      subTab={subTab}
+      setSubTab={setSubTab}
+      currentUser={currentUser}
+      onSwitchRole={!isDirectBotMode && authenticatedRole === 'vos_adm' ? handleSwitchRole : undefined}
+      onLogout={handleLogout}
+      onClearData={handleClearData}
+      onResetData={handleResetData}
+    >
       {/* Main Content Area */}
       <main className="flex-1 pb-16">
-        {activeTab === 'crm' && (
+        {activeTab === 'crm' && currentUser.role === 'vos_adm' && (
           <CRMModule
             condominios={condominios}
             setCondominios={setCondominios}
@@ -310,7 +345,7 @@ export default function App() {
 
         {activeTab === 'erp' && (
           <ERPModule
-            condominios={condominios}
+            condominios={condominiosVisiveis}
             setCondominios={setCondominios}
             inadimplentes={inadimplentes}
             setInadimplentes={setInadimplentes}
@@ -325,7 +360,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'treasury' && (
+        {activeTab === 'treasury' && currentUser.role === 'vos_adm' && (
           <TreasuryModule
             fornecedores={fornecedores}
             setFornecedores={setFornecedores}
@@ -354,6 +389,6 @@ export default function App() {
           </p>
         </div>
       </footer>
-    </div>
+    </Header>
   );
 }

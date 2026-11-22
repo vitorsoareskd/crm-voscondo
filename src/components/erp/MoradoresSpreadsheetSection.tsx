@@ -1,6 +1,7 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import { Condominio, MoradorCondominio } from '../../types';
+import { saveDocumentToFirestore } from '../../lib/firebase';
 import {
   FileSpreadsheet,
   Upload,
@@ -19,7 +20,10 @@ import {
   Table as TableIcon,
   Home,
   KeyRound,
-  Sparkles
+  Sparkles,
+  ClipboardPaste,
+  ShieldCheck,
+  Crown
 } from 'lucide-react';
 
 interface MoradoresSpreadsheetSectionProps {
@@ -41,6 +45,8 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
   const [filtroBloco, setFiltroBloco] = useState<string>('todos');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showPasteBox, setShowPasteBox] = useState(false);
+  const [pasteText, setPasteText] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
 
   // Formulário para adicionar morador manualmente
@@ -73,10 +79,39 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
 
   const salvarMoradoresNoCondominio = (novaLista: MoradorCondominio[]) => {
     if (!condominioAtual) return;
+    try {
+      const backupRaw = localStorage.getItem('vos_moradores_backup');
+      const backupMap: Record<string, MoradorCondominio[]> = backupRaw ? JSON.parse(backupRaw) : {};
+      backupMap[condominioAtual.id] = novaLista;
+      localStorage.setItem('vos_moradores_backup', JSON.stringify(backupMap));
+    } catch {}
+
+    const condominioAtualizado: Condominio = { ...condominioAtual, moradores: novaLista };
+    saveDocumentToFirestore('condominios', condominioAtualizado);
+
     setCondominios((prev) =>
-      prev.map((c) => (c.id === condominioAtual.id ? { ...c, moradores: novaLista } : c))
+      prev.map((c) => (c.id === condominioAtual.id ? condominioAtualizado : c))
     );
   };
+
+  // Restaurar do backup local se condominioAtual.moradores estiver vazio mas existir backup salvo
+  useEffect(() => {
+    if (!condominioAtual) return;
+    if (!condominioAtual.moradores || condominioAtual.moradores.length === 0) {
+      try {
+        const backupRaw = localStorage.getItem('vos_moradores_backup');
+        if (backupRaw) {
+          const backupMap: Record<string, MoradorCondominio[]> = JSON.parse(backupRaw);
+          const salvos = backupMap[condominioAtual.id];
+          if (Array.isArray(salvos) && salvos.length > 0) {
+            setCondominios((prev) =>
+              prev.map((c) => (c.id === condominioAtual.id ? { ...c, moradores: salvos } : c))
+            );
+          }
+        }
+      } catch {}
+    }
+  }, [condominioAtual?.id]);
 
   // Adicionar manualmente 1 morador
   const handleAddMoradorManual = (e: React.FormEvent) => {
@@ -114,6 +149,63 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
     salvarMoradoresNoCondominio(atualizados);
   };
 
+  // Aponta qual morador/proprietário da base é o Síndico Oficial do Condomínio (exclusivo para login na aba Síndico)
+  const handleDefinirComoSindico = (moradorAlvo: MoradorCondominio) => {
+    if (!condominioAtual) return;
+    const jaEraSindico = Boolean(moradorAlvo.isSindico);
+
+    // Se o mesmo proprietário possuir mais de uma unidade (mesmo e-mail ou mesmo CPF/nome), marca/desmarca o vínculo de síndico para a pessoa
+    const emailAlvo = (moradorAlvo.email || '').trim().toLowerCase();
+    const docAlvo = (moradorAlvo.documento || '').replace(/\D/g, '');
+    const nomeAlvo = (moradorAlvo.nomeMorador || '').trim().toLowerCase();
+
+    const atualizados = moradoresAtuais.map((m) => {
+      const mesmoCadastro =
+        m.id === moradorAlvo.id ||
+        (emailAlvo && (m.email || '').trim().toLowerCase() === emailAlvo) ||
+        (docAlvo && docAlvo.length >= 6 && (m.documento || '').replace(/\D/g, '') === docAlvo) ||
+        (nomeAlvo && (m.nomeMorador || '').trim().toLowerCase() === nomeAlvo);
+
+      if (jaEraSindico) {
+        return mesmoCadastro ? { ...m, isSindico: false } : m;
+      }
+      return { ...m, isSindico: mesmoCadastro };
+    });
+
+    try {
+      const backupRaw = localStorage.getItem('vos_moradores_backup');
+      const backupMap: Record<string, MoradorCondominio[]> = backupRaw ? JSON.parse(backupRaw) : {};
+      backupMap[condominioAtual.id] = atualizados;
+      localStorage.setItem('vos_moradores_backup', JSON.stringify(backupMap));
+    } catch {}
+
+    const condominioAtualizado: Condominio = jaEraSindico
+      ? { ...condominioAtual, moradores: atualizados }
+      : {
+          ...condominioAtual,
+          moradores: atualizados,
+          sindicoResponsavel: moradorAlvo.nomeMorador || condominioAtual.sindicoResponsavel,
+          emailCondominio: moradorAlvo.email || condominioAtual.emailCondominio,
+          numeroCondominio: moradorAlvo.whatsapp || moradorAlvo.telefone || condominioAtual.numeroCondominio
+        };
+
+    saveDocumentToFirestore('condominios', condominioAtualizado);
+    setCondominios((prev) =>
+      prev.map((c) => (c.id === condominioAtual.id ? condominioAtualizado : c))
+    );
+
+    if (jaEraSindico) {
+      setNotice(`Acesso de Síndico removido de "${moradorAlvo.nomeMorador}".`);
+    } else {
+      setNotice(
+        `★ "${moradorAlvo.nomeMorador}" (Unid. ${moradorAlvo.unidade}) foi apontado como Síndico Oficial de ${condominioAtual.nome}! Apenas este cadastro poderá fazer login na página de Síndico.`
+      );
+    }
+    setTimeout(() => setNotice(null), 4500);
+  };
+
+  const sindicoApontadoAtual = moradoresAtuais.find((m) => m.isSindico);
+
   const handleLimparTodosMoradores = () => {
     if (!condominioAtual) return;
     if (window.confirm(`Deseja realmente limpar todos os moradores importados de "${condominioAtual.nome}"?`)) {
@@ -132,6 +224,204 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
     if (v.includes('propriet')) return 'Proprietário';
     if (v.includes('inquilino') || v.includes('locat')) return 'Inquilino';
     return 'Morador';
+  };
+
+  // Separa uma célula "Unidades" que pode conter 1 ou mais unidades para o mesmo proprietário/morador.
+  // Exemplos suportados sem erro de leitura:
+  // - "101 (Proprietário)"
+  // - "Bloco A - 101 (Proprietário)"
+  // - "Bloco A - 101 (Proprietário), Bloco B - 202 (Proprietário)"
+  // - "101, 102 (Proprietário)" ou "Bloco A 101 / Bloco A 102 (Proprietário)"
+  // - "Bloco A - Apto 101 (Inquilino); Bloco A - Apto 102 (Proprietário)"
+  const interpretarMultiplasUnidades = (raw: string, fallbackBloco?: string, fallbackVinculo?: string) => {
+    const textoOriginal = (raw || '').trim();
+    if (!textoOriginal) {
+      return [
+        {
+          bloco: fallbackBloco?.trim() || 'Único',
+          unidade: '',
+          vinculo: fallbackVinculo?.trim() || ''
+        }
+      ];
+    }
+
+    // Se houver um vínculo final entre parênteses no fim da célula (ex: "101, 102 (Proprietário)"), guarda como padrão para os itens sem ( ) próprio
+    const matchVinculoGlobal = textoOriginal.match(/\(([^)]+)\)\s*$/);
+    const vinculoGlobal = matchVinculoGlobal ? matchVinculoGlobal[1].trim() : fallbackVinculo?.trim() || '';
+
+    // Divide múltiplas unidades separadas por vírgula, ponto-e-vírgula, barra (" / ") ou quebra de linha (fora de parênteses)
+    const partes = textoOriginal
+      .split(/\r?\n|;|,(?![^(]*\))|\s+\/\s+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    const lista = partes.length > 0 ? partes : [textoOriginal];
+    let ultimoBlocoDetectado = fallbackBloco?.trim() || 'Único';
+
+    return lista.map((item) => {
+      const comVinculo = item.match(/^(.*?)\s*\(([^)]*)\)\s*$/);
+      const unidadeTxt = (comVinculo ? comVinculo[1] : item).trim();
+      const vinculoItem = (comVinculo ? comVinculo[2] : vinculoGlobal).trim();
+
+      // Reconhece formatos: "Bloco A - 101", "Bloco A 101", "Torre 1 - Apto 202", "BL B / 304", "A - 101"
+      const comBlocoExplicito =
+        unidadeTxt.match(
+          /^(?:(bloco|torre|quadra|bl\.?)\s*([^\s\-–/:]+))\s*[-–/:]?\s*(?:(?:apto|apartamento|unidade|unid\.?|casa|lote|ap\.?)\s*)?(.+)$/i
+        ) ||
+        unidadeTxt.match(
+          /^([A-Za-z0-9]{1,4})\s*[-–/]\s*(?:(?:apto|apartamento|unidade|unid\.?|casa|lote|ap\.?)\s*)?(\d+[A-Za-z0-9\-]*)$/i
+        );
+
+      let blocoItem = ultimoBlocoDetectado;
+      let numeroUnidade = unidadeTxt.replace(/^(?:apto|apartamento|unidade|unid\.?|casa|lote|ap\.?)\s*/i, '').trim();
+
+      if (comBlocoExplicito) {
+        if (comBlocoExplicito.length === 4) {
+          const prefixo = comBlocoExplicito[1].toLowerCase().startsWith('torre')
+            ? 'Torre'
+            : comBlocoExplicito[1].toLowerCase().startsWith('quadra')
+            ? 'Quadra'
+            : 'Bloco';
+          blocoItem = `${prefixo} ${comBlocoExplicito[2].trim()}`;
+          numeroUnidade = comBlocoExplicito[3].trim();
+        } else if (comBlocoExplicito.length === 3) {
+          blocoItem = `Bloco ${comBlocoExplicito[1].trim()}`;
+          numeroUnidade = comBlocoExplicito[2].trim();
+        }
+        ultimoBlocoDetectado = blocoItem;
+      }
+
+      return {
+        bloco: blocoItem || 'Único',
+        unidade: numeroUnidade || unidadeTxt,
+        vinculo: vinculoItem
+      };
+    });
+  };
+
+  // Divide texto TSV do Google Planilhas respeitando células com quebras de linha entre aspas ("...")
+  const parseLinhasPlanilhaColada = (rawText: string): string[][] => {
+    const rows: string[][] = [];
+    let curRow: string[] = [];
+    let curCell = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < rawText.length; i++) {
+      const ch = rawText[i];
+      const next = rawText[i + 1];
+
+      if (inQuotes) {
+        if (ch === '"' && next === '"') {
+          curCell += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          curCell += ch;
+        }
+      } else {
+        if (ch === '"' && curCell.length === 0) {
+          inQuotes = true;
+        } else if (ch === '\t') {
+          curRow.push(curCell.trim());
+          curCell = '';
+        } else if (ch === '\r' && next === '\n') {
+          curRow.push(curCell.trim());
+          if (curRow.some((c) => c.length > 0)) rows.push(curRow);
+          curRow = [];
+          curCell = '';
+          i++;
+        } else if (ch === '\n') {
+          curRow.push(curCell.trim());
+          if (curRow.some((c) => c.length > 0)) rows.push(curRow);
+          curRow = [];
+          curCell = '';
+        } else {
+          curCell += ch;
+        }
+      }
+    }
+    curRow.push(curCell.trim());
+    if (curRow.some((c) => c.length > 0)) rows.push(curRow);
+    return rows;
+  };
+
+  // Importar via Ctrl+C + Ctrl+V direto do Google Planilhas / Excel (separado por TAB)
+  const handleImportarTextoColado = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pasteText.trim() || !condominioAtual) return;
+
+    const linhasParsed = parseLinhasPlanilhaColada(pasteText);
+    if (linhasParsed.length === 0) return;
+
+    const novosImportados: MoradorCondominio[] = [];
+
+    linhasParsed.forEach((rawCols, idx) => {
+      const cols = rawCols.length === 1 && rawCols[0].includes(';') ? rawCols[0].split(';').map((s) => s.trim()) : rawCols;
+      const c0 = (cols[0] || '').trim();
+      const c1 = (cols[1] || '').trim();
+
+      // Ignorar linha de cabeçalho caso o usuário tenha copiado os títulos junto
+      if (
+        idx === 0 &&
+        (c0.toLowerCase().includes('unidade') ||
+          c0.toLowerCase().includes('bloco') ||
+          c1.toLowerCase() === 'nome')
+      ) {
+        return;
+      }
+
+      const colUnidadeBruta = c0;
+      const colNome = c1;
+      const colEmail = (cols[2] || '').trim();
+      const colTelefone = (cols[3] || '').trim();
+      const colCelular = (cols[4] || '').trim();
+      const colDocumento = (cols[5] || '').trim();
+      const colVaga = (cols[6] || '').trim();
+
+      if (!colUnidadeBruta && !colNome && !colEmail && !colCelular && !colTelefone) return;
+
+      const unidadesDesmembradas = interpretarMultiplasUnidades(colUnidadeBruta);
+      const vagasSeparadas = colVaga
+        ? colVaga.split(/[,;/\n]+/).map((v) => v.trim()).filter(Boolean)
+        : [];
+
+      unidadesDesmembradas.forEach((uObj, uIdx) => {
+        const numUnid = uObj.unidade || String(idx + 1);
+        const vagaDaUnidade =
+          unidadesDesmembradas.length > 1 && vagasSeparadas.length === unidadesDesmembradas.length
+            ? vagasSeparadas[uIdx]
+            : colVaga;
+
+        novosImportados.push({
+          id: `PASTE-${Date.now()}-${idx}-${uIdx}`,
+          condominioId: condominioAtual.id,
+          condominioNome: condominioAtual.nome,
+          bloco: uObj.bloco,
+          unidade: numUnid,
+          nomeMorador: colNome || `Morador Unid. ${numUnid}`,
+          email: colEmail,
+          whatsapp: colCelular || colTelefone,
+          telefone: colTelefone,
+          documento: colDocumento,
+          especificidade: normalizarEspecificidade(uObj.vinculo),
+          vagaGaragem: vagaDaUnidade
+        });
+      });
+    });
+
+    if (novosImportados.length === 0) {
+      alert('Nenhuma linha válida identificada no texto colado.');
+      return;
+    }
+
+    salvarMoradoresNoCondominio([...moradoresAtuais, ...novosImportados]);
+    setPasteText('');
+    setShowPasteBox(false);
+    setNotice(
+      `Dados colados do Google Planilhas com sucesso! ${novosImportados.length} unidade(s) importada(s) para "${condominioAtual.nome}".`
+    );
+    setTimeout(() => setNotice(null), 5000);
   };
 
   // Importar Planilha Excel (.xlsx, .xls, .csv)
@@ -153,44 +443,74 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
           return;
         }
 
-        const novosImportados: MoradorCondominio[] = jsonRows
-          .map((row, index) => {
-            const keys = Object.keys(row);
-            const findVal = (termos: string[]) => {
-              const foundKey = keys.find((k) => {
-                const normKey = k
-                  .toLowerCase()
-                  .normalize('NFD')
-                  .replace(/[\u0300-\u036f]/g, '');
-                return termos.some((t) => normKey.includes(t));
-              });
-              return foundKey ? String(row[foundKey] ?? '').trim() : '';
-            };
+        const normalizarChave = (k: string) =>
+          k
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim();
 
-            const colBloco = findVal(['bloco', 'torre', 'quadra']) || 'Único';
-            const colUnidade = findVal(['unidade', 'apto', 'apartamento', 'casa', 'lote']);
-            const colNome = findVal(['nome', 'morador', 'condomino', 'proprietario', 'responsavel']);
-            const colEmail = findVal(['email', 'e-mail', 'correio']);
-            const colNumero = findVal(['numero', 'telefone', 'whatsapp', 'celular', 'fone', 'contato', 'wpp']);
-            const colEspec = findVal(['especificidade', 'especidade', 'tipo', 'perfil', 'vinculo', 'categoria']);
-            const colVaga = findVal(['vaga', 'garagem', 'estacionamento', 'box']);
+        const novosImportados: MoradorCondominio[] = [];
 
-            if (!colUnidade && !colNome && !colEmail && !colNumero) return null;
+        jsonRows.forEach((row, index) => {
+          const keys = Object.keys(row);
+          const findVal = (termos: string[], excluir: string[] = []) => {
+            const foundKey = keys.find((k) => {
+              const normKey = normalizarChave(k);
+              if (excluir.some((x) => normKey.includes(x))) return false;
+              return termos.some((t) => normKey.includes(t));
+            });
+            return foundKey ? String(row[foundKey] ?? '').trim() : '';
+          };
 
-            return {
-              id: `IMP-${Date.now()}-${index}`,
+          // Colunas esperadas: Unidades (ou Bloco & Unidade) | Nome | Email | Telefone | Telefone Celular | Documento | Vaga Garagem
+          // Se houver coluna separada de Bloco ou Especificidade, também aproveita sem erro
+          const colBlocoSeparado = findVal(['bloco', 'torre', 'quadra'], ['unidade', 'apto', 'apartamento']);
+          const colUnidadeBruta =
+            findVal(['unidade', 'bloco & unidade', 'bloco e unidade', 'apto', 'apartamento', 'casa', 'lote']) ||
+            colBlocoSeparado;
+          const colVinculoSeparado = findVal(['especificidade', 'vinculo', 'perfil', 'tipo']);
+          const colNome = findVal(['nome', 'morador', 'condomino', 'responsavel']);
+          const colEmail = findVal(['email', 'e-mail', 'correio']);
+          const colCelular = findVal(['celular', 'whatsapp', 'wpp']);
+          const colTelefone = findVal(['telefone', 'fone', 'contato'], ['celular', 'whatsapp']);
+          const colDocumento = findVal(['documento', 'cpf', 'cnpj']);
+          const colVaga = findVal(['vaga', 'garagem', 'estacionamento', 'box']);
+
+          if (!colUnidadeBruta && !colNome && !colEmail && !colCelular && !colTelefone) return;
+
+          const unidadesDesmembradas = interpretarMultiplasUnidades(
+            colUnidadeBruta,
+            colBlocoSeparado || undefined,
+            colVinculoSeparado || undefined
+          );
+          const vagasSeparadas = colVaga
+            ? colVaga.split(/[,;/\n]+/).map((v) => v.trim()).filter(Boolean)
+            : [];
+
+          unidadesDesmembradas.forEach((uObj, uIdx) => {
+            const numUnid = uObj.unidade || String(index + 1);
+            const vagaDaUnidade =
+              unidadesDesmembradas.length > 1 && vagasSeparadas.length === unidadesDesmembradas.length
+                ? vagasSeparadas[uIdx]
+                : colVaga;
+
+            novosImportados.push({
+              id: `IMP-${Date.now()}-${index}-${uIdx}`,
               condominioId: condominioAtual.id,
               condominioNome: condominioAtual.nome,
-              bloco: colBloco,
-              unidade: colUnidade || String(index + 1),
-              nomeMorador: colNome || `Morador Unid. ${colUnidade || index + 1}`,
+              bloco: uObj.bloco,
+              unidade: numUnid,
+              nomeMorador: colNome || `Morador Unid. ${numUnid}`,
               email: colEmail,
-              whatsapp: colNumero,
-              especificidade: normalizarEspecificidade(colEspec),
-              vagaGaragem: colVaga
-            } as MoradorCondominio;
-          })
-          .filter((item): item is MoradorCondominio => item !== null);
+              whatsapp: colCelular || colTelefone,
+              telefone: colTelefone,
+              documento: colDocumento,
+              especificidade: normalizarEspecificidade(uObj.vinculo),
+              vagaGaragem: vagaDaUnidade
+            });
+          });
+        });
 
         if (novosImportados.length === 0) {
           alert('Não foi possível identificar linhas válidas na planilha.');
@@ -216,13 +536,22 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
   const handleDownloadModeloExcel = () => {
     const dadosExemplo = [
       {
-        Bloco: 'Bloco A',
-        Unidade: '101',
-        'Nome do Morador': '',
-        'E-mail': '',
-        'Número / WhatsApp': '',
-        Especificidade: 'Morador',
-        'Vaga de Garagem': 'G1-01'
+        Unidades: '101 (Proprietário)',
+        Nome: 'Maria Oliveira',
+        Email: 'maria@email.com',
+        Telefone: '4133330001',
+        'Telefone Celular': '5541999990001',
+        Documento: '000.000.000-00',
+        'vaga garagem': 'G1-01'
+      },
+      {
+        Unidades: '102 (Inquilino)',
+        Nome: 'João Santos',
+        Email: 'joao@email.com',
+        Telefone: '',
+        'Telefone Celular': '5541999990002',
+        Documento: '000.000.000-00',
+        'vaga garagem': 'G1-02'
       }
     ];
 
@@ -232,20 +561,24 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
     XLSX.writeFile(wb, `Modelo_Moradores_${condominioAtual?.id || 'Condominio'}.xlsx`);
   };
 
-  // Exportar tabela atual em Excel (.xlsx)
+  // Exportar tabela atual em Excel (.xlsx) no mesmo formato da importação
   const handleExportarTabelaExcel = () => {
     if (!condominioAtual || moradoresAtuais.length === 0) return;
 
-    const dadosExport = moradoresAtuais.map((m) => ({
-      Condomínio: condominioAtual.nome,
-      Bloco: m.bloco,
-      Unidade: m.unidade,
-      'Nome do Morador': m.nomeMorador,
-      'E-mail': m.email,
-      'Número / WhatsApp': m.whatsapp,
-      Especificidade: m.especificidade,
-      'Vaga de Garagem': m.vagaGaragem
-    }));
+    const dadosExport = moradoresAtuais.map((m) => {
+      const unidadeBase = m.bloco && m.bloco !== 'Único' ? `${m.bloco} - ${m.unidade}` : m.unidade;
+      const vinculo =
+        m.especificidade === 'Morador e Proprietário' ? 'Proprietário e Morador' : m.especificidade;
+      return {
+        Unidades: `${unidadeBase} (${vinculo})`,
+        Nome: m.nomeMorador,
+        Email: m.email,
+        Telefone: m.telefone || '',
+        'Telefone Celular': m.whatsapp,
+        Documento: m.documento || '',
+        'vaga garagem': m.vagaGaragem
+      };
+    });
 
     const ws = XLSX.utils.json_to_sheet(dadosExport);
     const wb = XLSX.utils.book_new();
@@ -331,6 +664,16 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
               onChange={handleExcelUpload}
               className="hidden"
             />
+
+            <button
+              type="button"
+              onClick={() => setShowPasteBox((prev) => !prev)}
+              className="px-3.5 py-2.5 bg-white/15 hover:bg-white/25 text-white border border-white/25 rounded-2xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition"
+              title="Colar linhas copiadas (Ctrl+C / Ctrl+V) do Google Planilhas ou Excel"
+            >
+              <ClipboardPaste className="w-4 h-4 text-amber-300" />
+              <span>Colar Google Planilhas</span>
+            </button>
 
             <button
               type="button"
@@ -448,6 +791,59 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
             </div>
           </div>
         </div>
+
+        {/* Barra de Indicação de Quem é o Síndico Oficial do Condomínio (Exclusividade de Login) */}
+        {moradoresAtuais.length > 0 && (
+          <div className="bg-amber-50/90 border border-amber-300 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+            <div className="flex items-start sm:items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-amber-500 text-slate-950 shrink-0 shadow-2xs">
+                <Crown className="w-4 h-4" />
+              </div>
+              <div>
+                <h4 className="text-xs font-extrabold text-amber-950 flex items-center gap-1.5">
+                  <span>Síndico Oficial Autorizado para Login na Página de Síndico:</span>
+                  {sindicoApontadoAtual ? (
+                    <span className="bg-[#1c3220] text-amber-300 px-2.5 py-0.5 rounded-full text-[11px] font-bold">
+                      ★ {sindicoApontadoAtual.nomeMorador} (Unid. {sindicoApontadoAtual.unidade})
+                    </span>
+                  ) : (
+                    <span className="bg-rose-100 text-rose-800 border border-rose-300 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                      Nenhum apontado na tabela abaixo
+                    </span>
+                  )}
+                </h4>
+                <p className="text-[11px] text-amber-900/90 mt-0.5">
+                  Selecione no menu ao lado ou clique no botão <strong>"Apontar Síndico"</strong> na linha do morador. <strong>Apenas o cadastro apontado como Síndico</strong> terá acesso ao login na aba Síndico (todos os demais cadastros ficam bloqueados para logar como Síndico).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <select
+                value={sindicoApontadoAtual?.id || ''}
+                onChange={(e) => {
+                  const idEscolhido = e.target.value;
+                  if (!idEscolhido && sindicoApontadoAtual) {
+                    handleDefinirComoSindico(sindicoApontadoAtual);
+                    return;
+                  }
+                  const alvo = moradoresAtuais.find((m) => m.id === idEscolhido);
+                  if (alvo && !alvo.isSindico) {
+                    handleDefinirComoSindico(alvo);
+                  }
+                }}
+                className="bg-white border border-amber-400 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 cursor-pointer outline-hidden focus:ring-2 focus:ring-[#2d5a32]"
+              >
+                <option value="">-- Apontar quem é o Síndico na Base --</option>
+                {moradoresAtuais.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.isSindico ? '★ [SÍNDICO] ' : ''}Unid. {m.unidade} — {m.nomeMorador} ({m.email || 'sem e-mail'})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
 
         {/* Barra de Controles: Busca, Filtros, Alternador Cards/Tabela e Botão Novo */}
         <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -660,21 +1056,102 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
           </form>
         )}
 
-        {/* Estado Vazio Estilizado (Dropzone Visual) */}
+        {/* Estado Vazio Estilizado (Dropzone Visual + Desenho do Formato da Planilha) */}
         {moradoresFiltrados.length === 0 ? (
-          <div className="border-2 border-dashed border-slate-300 hover:border-[#2d5a32] rounded-3xl p-10 text-center bg-white transition-colors">
-            <div className="w-14 h-14 rounded-2xl bg-[#e8f0e6] text-[#2d5a32] flex items-center justify-center mx-auto mb-3 shadow-2xs">
-              <FileSpreadsheet className="w-7 h-7" />
+          <div className="border-2 border-dashed border-[#b8cfb5] hover:border-[#2d5a32] rounded-3xl p-6 sm:p-8 text-center bg-white transition-colors space-y-6">
+            <div>
+              <div className="w-12 h-12 rounded-2xl bg-[#e8f0e6] text-[#2d5a32] flex items-center justify-center mx-auto mb-3 shadow-2xs">
+                <FileSpreadsheet className="w-6 h-6" />
+              </div>
+              <h4 className="text-sm font-extrabold text-[#1c3220]">
+                {moradoresAtuais.length === 0
+                  ? `Nenhuma planilha importada para ${condominioAtual?.nome}`
+                  : 'Nenhum morador encontrado para os filtros aplicados'}
+              </h4>
+              <p className="text-xs text-slate-500 max-w-lg mx-auto mt-1">
+                Monte sua planilha `.xlsx` ou `.csv` seguindo exatamente a sequência de colunas ilustrada abaixo para importação automática correta:
+              </p>
             </div>
-            <h4 className="text-sm font-extrabold text-[#1c3220]">
-              {moradoresAtuais.length === 0
-                ? `Nenhuma planilha importada para ${condominioAtual?.nome}`
-                : 'Nenhum morador encontrado para os filtros aplicados'}
-            </h4>
-            <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 mb-5">
-              Importe sua planilha `.xlsx` ou `.csv` contendo Blocos, Unidades, E-mail, WhatsApp, Especificidade (Morador/Proprietário) e Vagas de Garagem.
-            </p>
+
+            {/* Desenho Visual do Formato da Planilha Excel (Sequência de Colunas A → G) */}
+            {moradoresAtuais.length === 0 && (
+              <div className="max-w-4xl mx-auto text-left bg-[#f4f7f2] p-3.5 sm:p-4 rounded-2xl border border-[#cdddc9] shadow-inner space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-[#1c3220] flex items-center gap-1.5">
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-[#2d5a32]" />
+                    <span>Modelo Visual da Planilha (Sequência Obrigatória das Colunas)</span>
+                  </span>
+                  <span className="text-[10px] font-bold text-[#2d5a32] bg-white px-2.5 py-0.5 rounded-full border border-[#cdddc9]">
+                    Formatos aceitos: .xlsx • .xls • .csv
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto rounded-xl border border-slate-300 bg-white shadow-2xs">
+                  <table className="w-full text-[11px] border-collapse font-sans">
+                    <thead>
+                      {/* Letras das colunas estilo Excel */}
+                      <tr className="bg-slate-100 text-slate-500 text-[10px] font-mono text-center border-b border-slate-300">
+                        <th className="w-8 py-1 border-r border-slate-300 bg-slate-200/70"></th>
+                        <th className="py-1 px-2 border-r border-slate-300">A</th>
+                        <th className="py-1 px-2 border-r border-slate-300">B</th>
+                        <th className="py-1 px-2 border-r border-slate-300">C</th>
+                        <th className="py-1 px-2 border-r border-slate-300">D</th>
+                        <th className="py-1 px-2 border-r border-slate-300">E</th>
+                        <th className="py-1 px-2 border-r border-slate-300">F</th>
+                        <th className="py-1 px-2">G</th>
+                      </tr>
+                      {/* Linha 1: Cabeçalhos da Planilha */}
+                      <tr className="bg-[#1c3220] text-white font-bold border-b border-[#2d5a32]">
+                        <td className="py-2 text-center font-mono text-[10px] bg-slate-200 text-slate-600 border-r border-slate-300">1</td>
+                        <td className="py-2 px-2.5 border-r border-emerald-800/70 whitespace-nowrap">Unidades</td>
+                        <td className="py-2 px-2.5 border-r border-emerald-800/70 whitespace-nowrap">Nome</td>
+                        <td className="py-2 px-2.5 border-r border-emerald-800/70 whitespace-nowrap">Email</td>
+                        <td className="py-2 px-2.5 border-r border-emerald-800/70 whitespace-nowrap">Telefone</td>
+                        <td className="py-2 px-2.5 border-r border-emerald-800/70 whitespace-nowrap">Telefone Celular</td>
+                        <td className="py-2 px-2.5 border-r border-emerald-800/70 whitespace-nowrap">Documento</td>
+                        <td className="py-2 px-2.5 whitespace-nowrap">vaga garagem</td>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 text-slate-600">
+                      <tr className="bg-white">
+                        <td className="py-1.5 text-center font-mono text-[10px] bg-slate-100 text-slate-500 border-r border-slate-300">2</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-200 font-bold text-slate-800 whitespace-nowrap">101 (Proprietário)</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-200 whitespace-nowrap">Maria Oliveira</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-200 whitespace-nowrap">maria@email.com</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-200 font-mono whitespace-nowrap">4133330001</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-200 font-mono whitespace-nowrap">5541999990001</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-200 font-mono whitespace-nowrap">000.000.000-00</td>
+                        <td className="py-1.5 px-2.5 font-mono whitespace-nowrap">G1-01</td>
+                      </tr>
+                      <tr className="bg-[#f9fbf8]">
+                        <td className="py-1.5 text-center font-mono text-[10px] bg-slate-100 text-slate-500 border-r border-slate-300">3</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-200 font-bold text-slate-800 whitespace-nowrap">102 (Inquilino)</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-200 whitespace-nowrap">João Santos</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-200 whitespace-nowrap">joao@email.com</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-200 font-mono whitespace-nowrap">—</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-200 font-mono whitespace-nowrap">5541999990002</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-200 font-mono whitespace-nowrap">000.000.000-00</td>
+                        <td className="py-1.5 px-2.5 font-mono whitespace-nowrap">G1-02</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <p className="text-[10px] text-slate-500 px-1">
+                  <strong>Coluna Unidades (Bloco & Unidade):</strong> informe a unidade (com ou sem Bloco) e o vínculo entre parênteses — ex.: <em>101 (Proprietário)</em> ou <em>Bloco A - 101 (Inquilino)</em>. Proprietários com <strong>mais de uma unidade</strong> na mesma célula (ex.: <em>Bloco A - 101 (Proprietário), Bloco A - 102 (Proprietário)</em> ou <em>101, 102 (Proprietário)</em>) são separados automaticamente sem erro de leitura.
+                </p>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowPasteBox((prev) => !prev)}
+                className="px-4 py-2.5 bg-[#1c3220] hover:bg-[#2d5a32] text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer shadow-xs transition"
+              >
+                <ClipboardPaste className="w-4 h-4 text-amber-300" />
+                <span>Colar do Google Planilhas (Ctrl+C + Ctrl+V)</span>
+              </button>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -685,6 +1162,14 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
               </button>
               <button
                 type="button"
+                onClick={handleDownloadModeloExcel}
+                className="px-4 py-2.5 bg-[#e8f0e6] hover:bg-[#d7e6d4] text-[#1c3220] border border-[#2d5a32]/25 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <Download className="w-4 h-4 text-[#2d5a32]" />
+                <span>Baixar Modelo Excel (.xlsx)</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowAddForm(true)}
                 className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
               >
@@ -692,6 +1177,48 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
                 <span>Cadastrar Manualmente</span>
               </button>
             </div>
+
+            {/* Caixa Expansível para Colar (Ctrl+C + Ctrl+V) do Google Planilhas */}
+            {showPasteBox && (
+              <form
+                onSubmit={handleImportarTextoColado}
+                className="max-w-4xl mx-auto text-left bg-[#f4f7f2] border-2 border-[#2d5a32] rounded-2xl p-4 space-y-3 shadow-md"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-[#1c3220] flex items-center gap-1.5">
+                    <ClipboardPaste className="w-4 h-4 text-[#2d5a32]" />
+                    <span>Colar Linhas do Google Planilhas / Excel (Ctrl+C + Ctrl+V)</span>
+                  </span>
+                  <span className="text-[10px] font-semibold text-slate-500">
+                    Ordem: Unidades | Nome | Email | Telefone | Telefone Celular | Documento | vaga garagem
+                  </span>
+                </div>
+                <textarea
+                  rows={5}
+                  required
+                  value={pasteText}
+                  onChange={(e) => setPasteText(e.target.value)}
+                  placeholder={`Selecione as células no Google Planilhas, pressione Ctrl+C e cole aqui com Ctrl+V:\n101 (Proprietário)\tMaria Oliveira\tmaria@email.com\t4133330001\t5541999990001\t000.000.000-00\tG1-01\n102 (Inquilino)\tJoão Santos\tjoao@email.com\t\t5541999990002\t000.000.000-00\tG1-02`}
+                  className="w-full bg-white border border-slate-300 rounded-xl p-3 text-xs font-mono text-slate-800 focus:ring-2 focus:ring-[#2d5a32] outline-hidden"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowPasteBox(false)}
+                    className="px-3.5 py-2 border border-slate-300 bg-white rounded-xl text-xs font-bold text-slate-600 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-[#2d5a32] hover:bg-[#1c3220] text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Processar e Importar Linhas Coladas</span>
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         ) : viewMode === 'table' ? (
           /* Visualização 1: Tabela Moderna Elegante */
@@ -703,6 +1230,7 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
                     <th className="py-3.5 px-4 border-b border-[#2d5a32]">Bloco & Unidade</th>
                     <th className="py-3.5 px-4 border-b border-[#2d5a32]">Morador / Responsável</th>
                     <th className="py-3.5 px-4 border-b border-[#2d5a32]">Perfil / Vínculo</th>
+                    <th className="py-3.5 px-4 border-b border-[#2d5a32] text-center">Acesso Síndico</th>
                     <th className="py-3.5 px-4 border-b border-[#2d5a32]">Contato Rápido (WhatsApp & E-mail)</th>
                     <th className="py-3.5 px-4 border-b border-[#2d5a32]">Vaga de Garagem</th>
                     <th className="py-3.5 px-4 border-b border-[#2d5a32] text-right">Ação</th>
@@ -758,6 +1286,27 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
                           <UserCheck className="w-3 h-3 opacity-75" />
                           {m.especificidade}
                         </span>
+                      </td>
+
+                      {/* Botão Apontar Síndico Oficial */}
+                      <td className="py-3 px-4 text-center whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleDefinirComoSindico(m)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition cursor-pointer border shadow-2xs ${
+                            m.isSindico
+                              ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-500 ring-2 ring-amber-300/60'
+                              : 'bg-slate-100 hover:bg-amber-50 text-slate-600 hover:text-amber-900 border-slate-200 hover:border-amber-300'
+                          }`}
+                          title={
+                            m.isSindico
+                              ? 'Este cadastro é o Síndico Oficial autorizado a logar na página de Síndico. Clique para remover.'
+                              : 'Clique para apontar este cadastro como o único Síndico autorizado a logar na página de Síndico'
+                          }
+                        >
+                          <Crown className={`w-3.5 h-3.5 ${m.isSindico ? 'text-slate-950 fill-slate-950' : 'text-slate-400'}`} />
+                          <span>{m.isSindico ? '★ Síndico Oficial' : 'Apontar Síndico'}</span>
+                        </button>
                       </td>
 
                       {/* Contatos (Pills Clicáveis) */}
@@ -854,14 +1403,29 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleRemoverMorador(m.id)}
-                    className="text-slate-300 hover:text-rose-600 p-1 rounded-lg hover:bg-rose-50 cursor-pointer"
-                    title="Remover"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleDefinirComoSindico(m)}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition border ${
+                        m.isSindico
+                          ? 'bg-amber-400 text-slate-950 border-amber-500'
+                          : 'bg-slate-100 hover:bg-amber-50 text-slate-600 hover:text-amber-900 border-slate-200'
+                      }`}
+                      title="Apontar como Síndico Oficial"
+                    >
+                      <Crown className="w-3 h-3" />
+                      <span>{m.isSindico ? '★ Síndico' : 'Apontar Síndico'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoverMorador(m.id)}
+                      className="text-slate-300 hover:text-rose-600 p-1 rounded-lg hover:bg-rose-50 cursor-pointer"
+                      title="Remover"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-1.5 pt-2 border-t border-slate-100 text-[11px]">
@@ -917,7 +1481,7 @@ export const MoradoresSpreadsheetSection: React.FC<MoradoresSpreadsheetSectionPr
             <strong className="text-[#1c3220]">{condominioAtual?.nome}</strong>
           </span>
           <span className="text-slate-400">
-            Colunas aceitas no Excel: Bloco, Unidade, Nome, E-mail, Número/WhatsApp, Especificidade e Vaga
+            Colunas aceitas no Excel: Unidades (ex.: 101 (Proprietário)), Nome, Email, Telefone, Telefone Celular, Documento e vaga garagem
           </span>
         </div>
       </div>

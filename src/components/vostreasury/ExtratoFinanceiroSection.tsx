@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { TransacaoExtrato, Condominio } from '../../types';
 import { formatarMoeda } from '../../utils/pricingEngine';
+import { saveDocumentToFirestore, deleteDocumentFromFirestore } from '../../lib/firebase';
 import {
   TrendingUp,
   TrendingDown,
@@ -49,10 +50,8 @@ export const ExtratoFinanceiroSection: React.FC<ExtratoFinanceiroSectionProps> =
   const [novoCondominio, setNovoCondominio] = useState<string>('Geral VOS (Administradora)');
   const [novaCategoria, setNovaCategoria] = useState<string>('Honorários de Gestão');
 
-  // Category Management State
-  const [categorias, setCategorias] = useState<
-    { nome: string; tipo: 'entrada' | 'saida' | 'ambos' }[]
-  >([
+  // Category Management State (persistido no localStorage)
+  const CATEGORIAS_PADRAO: { nome: string; tipo: 'entrada' | 'saida' | 'ambos' }[] = [
     { nome: 'Honorários de Gestão', tipo: 'entrada' },
     { nome: 'Dividendos / Distribuição de Lucro', tipo: 'saida' },
     { nome: 'Serviços Extras', tipo: 'entrada' },
@@ -62,7 +61,28 @@ export const ExtratoFinanceiroSection: React.FC<ExtratoFinanceiroSectionProps> =
     { nome: 'Jurídico & Compliance', tipo: 'saida' },
     { nome: 'Laudos & Engenharia', tipo: 'entrada' },
     { nome: 'Outros', tipo: 'ambos' }
-  ]);
+  ];
+
+  const [categorias, setCategorias] = useState<
+    { nome: string; tipo: 'entrada' | 'saida' | 'ambos' }[]
+  >(() => {
+    try {
+      const saved = localStorage.getItem('vos_categorias_extrato');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+      return CATEGORIAS_PADRAO;
+    } catch {
+      return CATEGORIAS_PADRAO;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('vos_categorias_extrato', JSON.stringify(categorias));
+    } catch {}
+  }, [categorias]);
   const [novaCategoriaNome, setNovaCategoriaNome] = useState<string>('');
   const [novaCategoriaTipo, setNovaCategoriaTipo] = useState<'entrada' | 'saida' | 'ambos'>('entrada');
   const [categoriaEditando, setCategoriaEditando] = useState<{
@@ -147,7 +167,7 @@ export const ExtratoFinanceiroSection: React.FC<ExtratoFinanceiroSectionProps> =
 
     const valNum = parseFloat(novoValor) || 0;
     const newTrans: TransacaoExtrato = {
-      id: `EXT-${Math.floor(100 + Math.random() * 900)}`,
+      id: `EXT-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
       data: novaData,
       mesReferencia: novoMesRef,
       descricao: novaDescricao.trim(),
@@ -158,6 +178,7 @@ export const ExtratoFinanceiroSection: React.FC<ExtratoFinanceiroSectionProps> =
     };
 
     setTransacoes([newTrans, ...transacoes]);
+    saveDocumentToFirestore('transacoesExtrato', newTrans);
 
     // Reset Form
     setNovaDescricao('');
@@ -175,6 +196,7 @@ export const ExtratoFinanceiroSection: React.FC<ExtratoFinanceiroSectionProps> =
 
   const confirmarExclusaoTransacao = () => {
     if (itemParaExcluir) {
+      deleteDocumentFromFirestore('transacoesExtrato', itemParaExcluir.id);
       setTransacoes((prev) => prev.filter((t) => t.id !== itemParaExcluir.id));
       setItemParaExcluir(null);
     }

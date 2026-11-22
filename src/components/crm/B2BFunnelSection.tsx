@@ -79,11 +79,11 @@ export const B2BFunnelSection: React.FC<B2BFunnelSectionProps> = ({
 
   // Form states for adding new B2B Lead (Kanban Síndico)
   const [nomeCondominio, setNomeCondominio] = useState('');
-  const [unidades, setUnidades] = useState<string>('30');
-  const [bairroCidade, setBairroCidade] = useState('Curitiba/PR');
+  const [unidades, setUnidades] = useState<string>('');
+  const [bairroCidade, setBairroCidade] = useState('');
   const [sindicoNome, setSindicoNome] = useState('');
   const [sindicoWhatsapp, setSindicoWhatsapp] = useState('');
-  const [valorProposta, setValorProposta] = useState<string>('3200');
+  const [valorProposta, setValorProposta] = useState<string>('');
   const [dataAssembleia, setDataAssembleia] = useState('');
 
   // States for 1.4 Funil Comercial (Kanban Administração)
@@ -102,7 +102,7 @@ export const B2BFunnelSection: React.FC<B2BFunnelSectionProps> = ({
       unidades: Number(unidades) || 1,
       bairroCidade: bairroCidade.trim() || 'Curitiba/PR',
       sindicoNome: sindicoNome.trim() || 'Síndico',
-      sindicoWhatsapp: sindicoWhatsapp.trim() || '5541999999999',
+      sindicoWhatsapp: sindicoWhatsapp.trim(),
       stage: 'lead_indicacao',
       valorProposta: Number(valorProposta) || undefined,
       dataAssembleia: dataAssembleia || undefined,
@@ -110,8 +110,11 @@ export const B2BFunnelSection: React.FC<B2BFunnelSectionProps> = ({
     };
     setLeads((prev) => [novo, ...prev]);
     setNomeCondominio('');
+    setUnidades('');
+    setBairroCidade('');
     setSindicoNome('');
     setSindicoWhatsapp('');
+    setValorProposta('');
     setDataAssembleia('');
   };
 
@@ -444,22 +447,22 @@ export const B2BFunnelSection: React.FC<B2BFunnelSectionProps> = ({
       {/* BLOCO 2: 1.4 FUNIL COMERCIAL — KANBAN ADMINISTRAÇÃO (ORÇAMENTOS)          */}
       {/* ========================================================================= */}
       {showAdminKanban && (
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+        <div className="vos-flyer-green p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/15 pb-4">
             <div className="flex items-center gap-3">
-              <div className="bg-[#1c3220] p-2.5 rounded-xl text-white shadow-xs">
+              <div className="bg-white/15 p-2.5 rounded-xl text-white border border-white/15 shadow-xs">
                 <Kanban className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-lg font-bold text-[#1c3220]">
+                <h3 className="text-lg font-bold text-white">
                   1.4 Funil Comercial — Kanban Administração (Orçamentos)
                 </h3>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-emerald-100/80">
                   Gerencie a transição das negociações da Administração do orçamento até o contrato finalizado
                 </p>
               </div>
             </div>
-            <span className="text-xs font-bold text-[#2d5a32] bg-[#e8f0e6] px-3.5 py-1.5 rounded-full border border-[#2d5a32]/20 shrink-0">
+            <span className="text-xs font-bold text-white bg-white/15 px-3.5 py-1.5 rounded-full border border-white/20 shrink-0">
               Total Oportunidades Administração: {condominios.length}
             </span>
           </div>

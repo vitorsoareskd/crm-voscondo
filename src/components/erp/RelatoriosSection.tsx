@@ -1,8 +1,114 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Condominio } from '../../types';
 import { formatarMoeda, calcularSaudeCondominio } from '../../utils/pricingEngine';
-import { subscribeToCollection, saveCollectionToFirestore } from '../../lib/firebase';
+import {
+  subscribeToCollection,
+  saveCollectionToFirestore,
+  saveDocumentToFirestore,
+  deleteDocumentFromFirestore
+} from '../../lib/firebase';
 import { RELATORIOS_ORCAMENTO_INICIAIS } from '../../data/initialData';
+
+// ── Formatador e Componente de Input Financeiro (Estilo Google Sheets: vazio quando 0, "1.250,00" ao preencher) ──
+const formatarValorPlanilha = (val: number | undefined | null): string => {
+  const num = Number(val);
+  if (!num || isNaN(num) || num === 0) return '';
+  return new Intl.NumberFormat('pt-BR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num);
+};
+
+const parseValorPlanilha = (raw: string): number => {
+  if (!raw || !raw.trim()) return 0;
+  const limpo = raw.replace(/[^\d.,-]/g, '').trim();
+  if (!limpo) return 0;
+  // Se contém vírgula, tratamos ponto como separador de milhar e vírgula como decimal (padrão pt-BR)
+  if (limpo.includes(',')) {
+    const semMilhar = limpo.replace(/\./g, '').replace(',', '.');
+    const parsed = parseFloat(semMilhar);
+    return isNaN(parsed) ? 0 : parsed;
+  }
+  // Se não contém vírgula, verificamos se há pontos
+  const partesPonto = limpo.split('.');
+  if (partesPonto.length > 2) {
+    // Múltiplos pontos = separadores de milhar (ex: 1.250.000)
+    const parsed = parseFloat(limpo.replace(/\./g, ''));
+    return isNaN(parsed) ? 0 : parsed;
+  }
+  const parsed = parseFloat(limpo);
+  return isNaN(parsed) ? 0 : parsed;
+};
+
+interface FinancialInputProps {
+  value: number;
+  onChange: (newValue: number) => void;
+  className?: string;
+  placeholder?: string;
+  title?: string;
+}
+
+const FinancialInput: React.FC<FinancialInputProps> = ({
+  value,
+  onChange,
+  className = '',
+  placeholder = '',
+  title,
+}) => {
+  const [focused, setFocused] = useState(false);
+  const [textValue, setTextValue] = useState<string>(() => formatarValorPlanilha(value));
+
+  useEffect(() => {
+    if (!focused) {
+      setTextValue(formatarValorPlanilha(value));
+    }
+  }, [value, focused]);
+
+  const handleFocus = () => {
+    setFocused(true);
+    if (!value || value === 0) {
+      setTextValue('');
+    } else {
+      // Exibe com 2 casas decimais e vírgula durante a edição ou formatado
+      setTextValue(formatarValorPlanilha(value));
+    }
+  };
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    setTextValue(raw);
+    const num = parseValorPlanilha(raw);
+    onChange(num);
+  };
+
+  const handleBlur = () => {
+    setFocused(false);
+    const num = parseValorPlanilha(textValue);
+    onChange(num);
+    setTextValue(formatarValorPlanilha(num));
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      (e.target as HTMLInputElement).blur();
+    }
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={focused ? textValue : formatarValorPlanilha(value)}
+      onFocus={handleFocus}
+      onChange={handleChange}
+      onBlur={handleBlur}
+      onKeyDown={handleKeyDown}
+      placeholder={placeholder}
+      title={title}
+      className={className}
+    />
+  );
+};
 import {
   FileText,
   Calculator,
@@ -545,11 +651,11 @@ const TabelaFracoesBreakdown: React.FC<TabelaFracoesBreakdownProps> = ({
                               {setUnidadesConfig ? (
                                 <input
                                   type="number"
-                                  min={1}
+                                  min={0}
                                   max={20}
-                                  value={moradoresUnid}
+                                  value={moradoresUnid === 0 ? '' : moradoresUnid}
                                   onChange={(e) => {
-                                    const val = Math.max(1, parseInt(e.target.value) || 1);
+                                    const val = Math.max(0, parseInt(e.target.value) || 0);
                                     setUnidadesConfig(prev =>
                                       prev.map(item => item.unidadeId === u.unidadeId ? { ...item, moradores: val } : item)
                                     );
@@ -747,6 +853,7 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
   // Re-sync units config when number of units or selected condo changes
   const handleCondominioChange = (newId: string) => {
     setCondominioId(newId);
+    setTituloOrcamentoCarregado(null);
     if (newId !== 'custom') {
       const c = condominios.find((item) => item.id === newId);
       if (c) {
@@ -771,6 +878,10 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
   };
 
   const handleNumeroUnidadesChange = (num: number) => {
+    if (num <= 0) {
+      setNumeroUnidades(0);
+      return;
+    }
     const validNum = Math.max(1, Math.min(500, num));
     setNumeroUnidades(validNum);
     const baseFracao = Number((100 / validNum).toFixed(4));
@@ -815,20 +926,20 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
     );
   };
 
-  // 2. Relatório Despesas State
+  // 2. Relatório Despesas State (inicia com células financeiras vazias / 0)
   const [despesasOrdinarias, setDespesasOrdinarias] = useState<DespesaOrdinaria[]>([
-    { id: '1', descricao: 'Honorários VOS CONDO', vencimentoReferencia: '10/09', valor: 342.90 },
-    { id: '2', descricao: 'Internet NIO', vencimentoReferencia: '10/09', valor: 135.40 },
-    { id: '3', descricao: 'Copel Energia', vencimentoReferencia: '10/09', valor: 145.07 },
-    { id: '4', descricao: 'Taxas Bancárias e Integração de Capital - sicredi', vencimentoReferencia: '', valor: 20.61 },
-    { id: '5', descricao: 'Seguro Predial Obrigatório', vencimentoReferencia: '10/09', valor: 147.00 }
+    { id: '1', descricao: 'Honorários VOS CONDO', vencimentoReferencia: '', valor: 0 },
+    { id: '2', descricao: 'Internet NIO', vencimentoReferencia: '', valor: 0 },
+    { id: '3', descricao: 'Copel Energia', vencimentoReferencia: '', valor: 0 },
+    { id: '4', descricao: 'Taxas Bancárias e Integração de Capital - sicredi', vencimentoReferencia: '', valor: 0 },
+    { id: '5', descricao: 'Seguro Predial Obrigatório', vencimentoReferencia: '', valor: 0 }
   ]);
 
   const [despesasExtraordinarias, setDespesasExtraordinarias] = useState<DespesaExtraordinaria[]>([]);
 
-  // Custos de Água e Saneamento
-  const [taxaMinimaAgua, setTaxaMinimaAgua] = useState<number>(917.28);
-  const [excedenteAguaTotal, setExcedenteAguaTotal] = useState<number>(457.63);
+  // Custos de Água e Saneamento (iniciam vazios / 0)
+  const [taxaMinimaAgua, setTaxaMinimaAgua] = useState<number>(0);
+  const [excedenteAguaTotal, setExcedenteAguaTotal] = useState<number>(0);
   const [escopoRateioAgua, setEscopoRateioAgua] = useState<'total_com_taxa_minima' | 'apenas_excedente'>('total_com_taxa_minima');
 
   // 3. Regras de Rateio e Fundos
@@ -865,6 +976,9 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
     setExcedentesExtras(prev => prev.map(e => e.id === id ? { ...e, [field]: value } : e));
   };
 
+  // Ref para evitar que o useEffect de templates sobrescreva dados recém-carregados de um orçamento salvo
+  const skipTemplateResetRef = useRef<boolean>(false);
+
   // Aplicar templates quando o condomínio for selecionado ou quando o template do condomínio for atualizado
   // Extrai o templatesRelatorio do condomínio selecionado para usar como dependência direta.
   // Assim, qualquer mudança no template (mesmo sem trocar de condomínio) dispara a re-aplicação.
@@ -880,6 +994,10 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
   }, [templatesRelatorioAtual]);
 
   useEffect(() => {
+    if (skipTemplateResetRef.current) {
+      skipTemplateResetRef.current = false;
+      return;
+    }
     try {
       if (condominioId && condominioId !== 'custom') {
         const c = condominios.find(c => c.id === condominioId);
@@ -1006,7 +1124,7 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
         id: Date.now().toString(),
         descricao: 'Nova Despesa Ordinária',
         vencimentoReferencia: '10/08',
-        valor: 100.0
+        valor: 0
       }
     ]);
   };
@@ -1022,7 +1140,7 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
         id: Date.now().toString(),
         descricao: 'Nova Obra / Extraordinária',
         percentualRateio: 100,
-        valor: 200.0
+        valor: 0
       }
     ]);
   };
@@ -1566,22 +1684,48 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
   const [tituloSalvar, setTituloSalvar] = useState('');
   const [obsSalvar, setObsSalvar] = useState('');
   const [orcamentoDetalhes, setOrcamentoDetalhes] = useState<OrcamentoRelatorioSalvo | null>(null);
+  const [tituloOrcamentoCarregado, setTituloOrcamentoCarregado] = useState<string | null>(null);
+
+  // Normaliza título removendo eventual "(R$ ...)" do final para comparar títulos equivalentes
+  const normalizarTituloRelatorio = (t: string): string => {
+    return (t || '')
+      .replace(/\s*\(R\$\s*[\d.,]+\)\s*$/i, '')
+      .trim()
+      .toLowerCase();
+  };
+
+  // Verifica se já existe um relatório salvo com o mesmo título (exato ou sem o sufixo de valor antigo)
+  const relatorioExistentePorTitulo = useMemo(() => {
+    const alvoExato = (tituloSalvar || '').trim().toLowerCase();
+    const alvoBase = normalizarTituloRelatorio(tituloSalvar);
+    if (!alvoExato) return null;
+    return (
+      relatoriosSalvos.find((item) => {
+        const tItem = (item.titulo || '').trim().toLowerCase();
+        const tItemBase = normalizarTituloRelatorio(item.titulo || '');
+        return tItem === alvoExato || (alvoBase.length > 0 && tItemBase === alvoBase);
+      }) || null
+    );
+  }, [relatoriosSalvos, tituloSalvar]);
 
   const handleAbrirModalSalvar = () => {
-    const padrao = `${nomeCondominioExibicao} - ${mesReferencia} (${formatarMoeda(totaisDemonstrativo.totalGeral)})`;
-    setTituloSalvar(padrao);
-    setObsSalvar('');
+    const padraoLimpo = `${nomeCondominioExibicao} - ${mesReferencia}`;
+    const tituloSugerido = tituloOrcamentoCarregado || padraoLimpo;
+    setTituloSalvar(tituloSugerido);
+    // Se já existir relatório com esse título, pré-carrega as observações existentes
+    const existente = relatoriosSalvos.find(
+      (r) =>
+        (r.titulo || '').trim().toLowerCase() === tituloSugerido.trim().toLowerCase() ||
+        normalizarTituloRelatorio(r.titulo || '') === normalizarTituloRelatorio(tituloSugerido)
+    );
+    setObsSalvar(existente?.observacoes || '');
     setModalSalvarAberto(true);
   };
 
-  const handleConfirmarSalvarOrcamento = (e: React.FormEvent) => {
-    e.preventDefault();
-    const agora = new Date();
-    const dataFormatada = `${agora.toLocaleDateString('pt-BR')} às ${agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
-
-    const novoOrcamento: OrcamentoRelatorioSalvo = {
-      id: `ORC-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      titulo: tituloSalvar.trim() || `${nomeCondominioExibicao} - ${mesReferencia}`,
+  const construirObjetoOrcamento = (idParaUsar: string, tituloFinal: string, dataFormatada: string): OrcamentoRelatorioSalvo => {
+    return {
+      id: idParaUsar,
+      titulo: tituloFinal,
       dataSalvamento: dataFormatada,
       timestamp: Date.now(),
       condominioId,
@@ -1597,13 +1741,13 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
       totalFundoObras: totalFundoObrasCalculado,
       totalAgua,
       observacoes: obsSalvar.trim(),
-      despesasOrdinarias: JSON.parse(JSON.stringify(despesasOrdinarias)),
-      despesasExtraordinarias: JSON.parse(JSON.stringify(despesasExtraordinarias)),
-      unidadesConfig: JSON.parse(JSON.stringify(unidadesConfig)),
-      taxaMinimaAgua,
-      excedenteAguaTotal,
+      despesasOrdinarias: JSON.parse(JSON.stringify(despesasOrdinarias || [])),
+      despesasExtraordinarias: JSON.parse(JSON.stringify(despesasExtraordinarias || [])),
+      unidadesConfig: JSON.parse(JSON.stringify(unidadesConfig || [])),
+      taxaMinimaAgua: Number(taxaMinimaAgua) || 0,
+      excedenteAguaTotal: Number(excedenteAguaTotal) || 0,
       escopoRateioAgua,
-      excedentesExtras: JSON.parse(JSON.stringify(excedentesExtras)),
+      excedentesExtras: JSON.parse(JSON.stringify(excedentesExtras || [])),
       tipoCotaBasica,
       tipoRateioFundoReserva,
       tipoDespesaExtra,
@@ -1612,55 +1756,159 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
       tipoRateioAgua,
       tipoRateioTaxaMinAgua,
       tipoRateioExcedente,
-      fundoReservaValor,
-      fundoPinturaPorUnidade,
-      fundoObrasPorUnidade,
-      taxaBoletoValor,
+      fundoReservaValor: Number(fundoReservaValor) || 0,
+      fundoPinturaPorUnidade: Number(fundoPinturaPorUnidade) || 0,
+      fundoObrasPorUnidade: Number(fundoObrasPorUnidade) || 0,
+      taxaBoletoValor: Number(taxaBoletoValor) || 0,
       descricaoFundoObras,
       composicaoAgua
     };
+  };
+
+  const salvarOrcamentoComModo = (modo: 'atualizar' | 'novo') => {
+    const agora = new Date();
+    const dataFormatada = `${agora.toLocaleDateString('pt-BR')} às ${agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+    const tituloFinal = tituloSalvar.trim() || `${nomeCondominioExibicao} - ${mesReferencia}`;
+
+    if (modo === 'atualizar' && relatorioExistentePorTitulo) {
+      const orcamentoAtualizado = construirObjetoOrcamento(
+        relatorioExistentePorTitulo.id,
+        tituloFinal,
+        dataFormatada
+      );
+      setRelatoriosSalvos((prev) =>
+        prev.map((item) => (item.id === relatorioExistentePorTitulo.id ? orcamentoAtualizado : item))
+      );
+      saveDocumentToFirestore('relatoriosOrcamento', orcamentoAtualizado);
+      setTituloOrcamentoCarregado(orcamentoAtualizado.titulo);
+      setModalSalvarAberto(false);
+      setMensagemGeracao(
+        `✓ Relatório existente "${orcamentoAtualizado.titulo}" atualizado com sucesso em "Banco de Orçamentos & Relatórios Salvos"!`
+      );
+      setTimeout(() => setMensagemGeracao(''), 6000);
+      return;
+    }
+
+    const novoId = `ORC-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const novoOrcamento = construirObjetoOrcamento(novoId, tituloFinal, dataFormatada);
 
     setRelatoriosSalvos((prev) => [novoOrcamento, ...prev]);
+    saveDocumentToFirestore('relatoriosOrcamento', novoOrcamento);
+    setTituloOrcamentoCarregado(novoOrcamento.titulo);
 
     setModalSalvarAberto(false);
-    setMensagemGeracao(`✓ Orçamento "${novoOrcamento.titulo}" salvo com sucesso! Você pode consultá-lo na aba "Orçamentos & Relatórios Salvos".`);
+    setMensagemGeracao(
+      `✓ Orçamento "${novoOrcamento.titulo}" salvo com sucesso! Você pode consultá-lo na aba "Orçamentos & Relatórios Salvos".`
+    );
     setTimeout(() => setMensagemGeracao(''), 6000);
   };
 
-  const handleCarregarOrcamento = (salvo: OrcamentoRelatorioSalvo) => {
-    if (salvo.condominioId) setCondominioId(salvo.condominioId);
-    if (salvo.mesReferencia) setMesReferencia(salvo.mesReferencia);
-    if (salvo.numeroUnidades) setNumeroUnidades(salvo.numeroUnidades);
-    if (salvo.vencimentoBoleto) setVencimentoBoleto(salvo.vencimentoBoleto);
-    if (salvo.despesasOrdinarias) setDespesasOrdinarias(salvo.despesasOrdinarias);
-    if (salvo.despesasExtraordinarias) setDespesasExtraordinarias(salvo.despesasExtraordinarias);
-    if (salvo.unidadesConfig) setUnidadesConfig(salvo.unidadesConfig);
-    if (salvo.taxaMinimaAgua !== undefined) setTaxaMinimaAgua(salvo.taxaMinimaAgua);
-    if (salvo.excedenteAguaTotal !== undefined) setExcedenteAguaTotal(salvo.excedenteAguaTotal);
-    if (salvo.escopoRateioAgua) setEscopoRateioAgua(salvo.escopoRateioAgua);
-    if (salvo.excedentesExtras) setExcedentesExtras(salvo.excedentesExtras);
-    if (salvo.tipoCotaBasica) setTipoCotaBasica(salvo.tipoCotaBasica);
-    if (salvo.tipoRateioFundoReserva) setTipoRateioFundoReserva(salvo.tipoRateioFundoReserva);
-    if (salvo.tipoDespesaExtra) setTipoDespesaExtra(salvo.tipoDespesaExtra);
-    if (salvo.tipoFundoPintura) setTipoFundoPintura(salvo.tipoFundoPintura as any);
-    if (salvo.tipoFundoObras) setTipoFundoObras(salvo.tipoFundoObras as any);
-    if (salvo.tipoRateioAgua) setTipoRateioAgua(salvo.tipoRateioAgua);
-    if (salvo.tipoRateioTaxaMinAgua) setTipoRateioTaxaMinAgua(salvo.tipoRateioTaxaMinAgua);
-    if (salvo.tipoRateioExcedente) setTipoRateioExcedente(salvo.tipoRateioExcedente);
-    if (salvo.fundoReservaValor !== undefined) setFundoReservaValor(salvo.fundoReservaValor);
-    if (salvo.fundoPinturaPorUnidade !== undefined) setFundoPinturaPorUnidade(salvo.fundoPinturaPorUnidade);
-    if (salvo.fundoObrasPorUnidade !== undefined) setFundoObrasPorUnidade(salvo.fundoObrasPorUnidade);
-    if (salvo.taxaBoletoValor !== undefined) setTaxaBoletoValor(salvo.taxaBoletoValor);
-    if (salvo.descricaoFundoObras) setDescricaoFundoObras(salvo.descricaoFundoObras);
-    if (salvo.composicaoAgua) setComposicaoAgua(salvo.composicaoAgua);
+  const handleConfirmarSalvarOrcamento = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (relatorioExistentePorTitulo) {
+      salvarOrcamentoComModo('atualizar');
+    } else {
+      salvarOrcamentoComModo('novo');
+    }
+  };
 
-    setVisualizacaoAba('editor');
-    setMensagemGeracao(`✓ Orçamento "${salvo.titulo}" carregado com sucesso no formulário de rateio!`);
-    setTimeout(() => setMensagemGeracao(''), 6000);
+  const handleCarregarOrcamento = (salvo: OrcamentoRelatorioSalvo) => {
+    try {
+      // Impede que o useEffect de templates sobrescreva as despesas do orçamento carregado!
+      skipTemplateResetRef.current = true;
+
+      const numUnid = Math.max(1, Number(salvo.numeroUnidades) || 24);
+      const baseFracaoFallback = Number((100 / numUnid).toFixed(4));
+
+      if (salvo.condominioId) setCondominioId(salvo.condominioId);
+      if (salvo.mesReferencia) setMesReferencia(salvo.mesReferencia);
+      setNumeroUnidades(numUnid);
+      if (salvo.vencimentoBoleto) setVencimentoBoleto(salvo.vencimentoBoleto);
+
+      // Normaliza despesasOrdinarias com segurança contra undefined/null
+      const ordSeguras: DespesaOrdinaria[] = Array.isArray(salvo.despesasOrdinarias)
+        ? salvo.despesasOrdinarias.map((d, idx) => ({
+            id: String(d?.id || `ord-${Date.now()}-${idx}`),
+            descricao: String(d?.descricao || ''),
+            vencimentoReferencia: String(d?.vencimentoReferencia || ''),
+            valor: Number(d?.valor) || 0,
+          }))
+        : [];
+      setDespesasOrdinarias(ordSeguras);
+
+      // Normaliza despesasExtraordinarias com segurança
+      const extraSeguras: DespesaExtraordinaria[] = Array.isArray(salvo.despesasExtraordinarias)
+        ? salvo.despesasExtraordinarias.map((d, idx) => ({
+            id: String(d?.id || `ext-${Date.now()}-${idx}`),
+            descricao: String(d?.descricao || ''),
+            percentualRateio: d?.percentualRateio !== undefined ? Number(d.percentualRateio) || 0 : 100,
+            valor: Number(d?.valor) || 0,
+          }))
+        : [];
+      setDespesasExtraordinarias(extraSeguras);
+
+      // Normaliza unidadesConfig com fallback caso o array esteja vazio ou ausente
+      const unidadesSeguras: UnidadeConfig[] =
+        Array.isArray(salvo.unidadesConfig) && salvo.unidadesConfig.length > 0
+          ? salvo.unidadesConfig.map((u, idx) => ({
+              unidadeId: Number(u?.unidadeId) || idx + 1,
+              nomeUnidade: String(u?.nomeUnidade || `Unid. ${idx + 1}`),
+              fracaoIdeal: u?.fracaoIdeal !== undefined ? Number(u.fracaoIdeal) || 0 : baseFracaoFallback,
+              excedenteAguaIndividual:
+                u?.excedenteAguaIndividual !== undefined ? Number(u.excedenteAguaIndividual) || 0 : undefined,
+              moradores: u?.moradores !== undefined ? Number(u.moradores) || 0 : 2,
+            }))
+          : Array.from({ length: numUnid }, (_, i) => ({
+              unidadeId: i + 1,
+              nomeUnidade: `Apt ${101 + Math.floor(i / 4) * 10 + (i % 4)}`,
+              fracaoIdeal: baseFracaoFallback,
+              moradores: 2,
+            }));
+      setUnidadesConfig(unidadesSeguras);
+
+      setTaxaMinimaAgua(Number(salvo.taxaMinimaAgua) || 0);
+      setExcedenteAguaTotal(Number(salvo.excedenteAguaTotal) || 0);
+      if (salvo.escopoRateioAgua) setEscopoRateioAgua(salvo.escopoRateioAgua);
+
+      const excedentesSeguros = Array.isArray(salvo.excedentesExtras)
+        ? salvo.excedentesExtras.map((ex, idx) => ({
+            id: String(ex?.id || `exc-${Date.now()}-${idx}`),
+            nome: String(ex?.nome || 'Excedente Extra'),
+            valor: Number(ex?.valor) || 0,
+          }))
+        : [];
+      setExcedentesExtras(excedentesSeguros);
+
+      if (salvo.tipoCotaBasica) setTipoCotaBasica(salvo.tipoCotaBasica);
+      if (salvo.tipoRateioFundoReserva) setTipoRateioFundoReserva(salvo.tipoRateioFundoReserva);
+      if (salvo.tipoDespesaExtra) setTipoDespesaExtra(salvo.tipoDespesaExtra);
+      if (salvo.tipoFundoPintura) setTipoFundoPintura(salvo.tipoFundoPintura as any);
+      if (salvo.tipoFundoObras) setTipoFundoObras(salvo.tipoFundoObras as any);
+      if (salvo.tipoRateioAgua) setTipoRateioAgua(salvo.tipoRateioAgua);
+      if (salvo.tipoRateioTaxaMinAgua) setTipoRateioTaxaMinAgua(salvo.tipoRateioTaxaMinAgua);
+      if (salvo.tipoRateioExcedente) setTipoRateioExcedente(salvo.tipoRateioExcedente);
+
+      setFundoReservaValor(Number(salvo.fundoReservaValor) || 0);
+      setFundoPinturaPorUnidade(Number(salvo.fundoPinturaPorUnidade) || 0);
+      setFundoObrasPorUnidade(Number(salvo.fundoObrasPorUnidade) || 0);
+      setTaxaBoletoValor(Number(salvo.taxaBoletoValor) || 0);
+
+      if (salvo.descricaoFundoObras) setDescricaoFundoObras(salvo.descricaoFundoObras);
+      if (salvo.composicaoAgua) setComposicaoAgua(salvo.composicaoAgua);
+
+      setTituloOrcamentoCarregado(salvo.titulo || null);
+      setVisualizacaoAba('editor');
+      setMensagemGeracao(`✓ Orçamento "${salvo.titulo || 'Salvo'}" carregado com sucesso no formulário de rateio!`);
+      setTimeout(() => setMensagemGeracao(''), 6000);
+    } catch (err) {
+      console.error('Erro ao carregar orçamento salvo:', err);
+      setVisualizacaoAba('editor');
+    }
   };
 
   const handleExcluirOrcamento = (id: string, titulo: string) => {
     if (window.confirm(`Deseja realmente excluir o orçamento "${titulo}" dos relatórios salvos?`)) {
+      deleteDocumentFromFirestore('relatoriosOrcamento', id);
       setRelatoriosSalvos((prev) => prev.filter((item) => item.id !== id));
       if (orcamentoDetalhes?.id === id) {
         setOrcamentoDetalhes(null);
@@ -1670,12 +1918,19 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
 
   const relatoriosFiltrados = useMemo(() => {
     return relatoriosSalvos.filter((item) => {
+      if (!item) return false;
+      const tituloStr = String(item.titulo || '').toLowerCase();
+      const condoStr = String(item.nomeCondominio || '').toLowerCase();
+      const mesStr = String(item.mesReferencia || '').toLowerCase();
+      const obsStr = String(item.observacoes || '').toLowerCase();
+      const busca = termoPesquisa.trim().toLowerCase();
+
       const matchBusca =
-        !termoPesquisa.trim() ||
-        item.titulo.toLowerCase().includes(termoPesquisa.toLowerCase()) ||
-        item.nomeCondominio.toLowerCase().includes(termoPesquisa.toLowerCase()) ||
-        item.mesReferencia.toLowerCase().includes(termoPesquisa.toLowerCase()) ||
-        (item.observacoes && item.observacoes.toLowerCase().includes(termoPesquisa.toLowerCase()));
+        !busca ||
+        tituloStr.includes(busca) ||
+        condoStr.includes(busca) ||
+        mesStr.includes(busca) ||
+        obsStr.includes(busca);
 
       const matchCondo = filtroCondominio === 'todos' || item.condominioId === filtroCondominio;
       const matchMes = filtroMes === 'todos' || item.mesReferencia === filtroMes;
@@ -1930,8 +2185,8 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
               type="number"
               min={1}
               max={500}
-              value={numeroUnidades}
-              onChange={(e) => handleNumeroUnidadesChange(parseInt(e.target.value) || 1)}
+              value={numeroUnidades === 0 ? '' : numeroUnidades}
+              onChange={(e) => handleNumeroUnidadesChange(parseInt(e.target.value) || 0)}
               className="w-full p-2.5 rounded-xl border border-slate-300 font-bold text-slate-800 focus:ring-2 focus:ring-[#2d5a32]"
             />
           </div>
@@ -2061,12 +2316,9 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                         />
                       </td>
                       <td className="py-1.5 px-2 text-right">
-                        <input
-                          type="number"
-                          step="0.01"
+                        <FinancialInput
                           value={d.valor}
-                          onChange={(e) => {
-                            const val = parseFloat(e.target.value) || 0;
+                          onChange={(val) => {
                             setDespesasOrdinarias((prev) =>
                               prev.map((item) => (item.id === d.id ? { ...item, valor: val } : item))
                             );
@@ -2151,7 +2403,7 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                         <input
                           type="number"
                           step="0.1"
-                          value={fundoReservaValor}
+                          value={fundoReservaValor === 0 ? '' : fundoReservaValor}
                           onChange={(e) => setFundoReservaValor(parseFloat(e.target.value) || 0)}
                           className="w-28 p-1.5 border border-slate-300 rounded-lg font-mono font-bold text-black text-right bg-white focus:ring-1 focus:ring-black focus:outline-none"
                         />
@@ -2234,7 +2486,7 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                       <td className="py-1.5 px-2 text-center">
                         <input
                           type="number"
-                          value={e.percentualRateio}
+                          value={e.percentualRateio === 0 ? '' : e.percentualRateio}
                           onChange={(ev) => {
                             const val = parseFloat(ev.target.value) || 0;
                             setDespesasExtraordinarias((prev) =>
@@ -2245,12 +2497,9 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                         />
                       </td>
                       <td className="py-1.5 px-2 text-right">
-                        <input
-                          type="number"
-                          step="0.01"
+                        <FinancialInput
                           value={e.valor}
-                          onChange={(ev) => {
-                            const val = parseFloat(ev.target.value) || 0;
+                          onChange={(val) => {
                             setDespesasExtraordinarias((prev) =>
                               prev.map((item) => (item.id === e.id ? { ...item, valor: val } : item))
                             );
@@ -2333,11 +2582,9 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                     <td className="py-2 px-2 text-center">
                       <div className="flex items-center justify-center gap-1">
                         <span className="font-bold text-black">R$</span>
-                        <input
-                          type="number"
-                          step="0.01"
+                        <FinancialInput
                           value={fundoPinturaPorUnidade}
-                          onChange={(e) => setFundoPinturaPorUnidade(parseFloat(e.target.value) || 0)}
+                          onChange={(val) => setFundoPinturaPorUnidade(val)}
                           className="w-28 p-1.5 border border-slate-300 rounded-lg font-mono font-bold text-black text-right bg-white focus:ring-1 focus:ring-black focus:outline-none"
                         />
                       </div>
@@ -2407,11 +2654,9 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                     <td className="py-2 px-2 text-center">
                       <div className="flex items-center justify-center gap-1">
                         <span className="font-bold text-black">R$</span>
-                        <input
-                          type="number"
-                          step="0.01"
+                        <FinancialInput
                           value={fundoObrasPorUnidade}
-                          onChange={(e) => setFundoObrasPorUnidade(parseFloat(e.target.value) || 0)}
+                          onChange={(val) => setFundoObrasPorUnidade(val)}
                           className="w-28 p-1.5 border border-slate-300 rounded-lg font-mono font-bold text-black text-right bg-white focus:ring-1 focus:ring-black focus:outline-none"
                         />
                       </div>
@@ -2518,11 +2763,9 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                       Taxa Mínima {composicaoAgua}
                     </td>
                     <td className="py-2.5 px-3 text-right">
-                      <input
-                        type="number"
-                        step="0.01"
+                      <FinancialInput
                         value={taxaMinimaAgua}
-                        onChange={(e) => setTaxaMinimaAgua(parseFloat(e.target.value) || 0)}
+                        onChange={(val) => setTaxaMinimaAgua(val)}
                         className="w-32 p-1 border border-slate-300 rounded font-mono font-bold text-right text-black bg-white focus:ring-1 focus:ring-black focus:outline-none"
                       />
                     </td>
@@ -2591,11 +2834,9 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                   <tr className="bg-white">
                     <td className="py-2.5 px-3 font-semibold text-black">Excedente de Consumo</td>
                     <td className="py-2.5 px-3 text-right">
-                      <input
-                        type="number"
-                        step="0.01"
+                      <FinancialInput
                         value={excedenteAguaTotal}
-                        onChange={(e) => setExcedenteAguaTotal(parseFloat(e.target.value) || 0)}
+                        onChange={(val) => setExcedenteAguaTotal(val)}
                         className="w-32 p-1 border border-slate-300 rounded font-mono font-bold text-right text-black bg-white focus:ring-1 focus:ring-black focus:outline-none"
                       />
                     </td>
@@ -2627,11 +2868,9 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                         </div>
                       </td>
                       <td className="py-2 px-3 text-right">
-                        <input
-                          type="number"
-                          step="0.01"
+                        <FinancialInput
                           value={extra.valor}
-                          onChange={(e) => updateExcedenteExtra(extra.id, 'valor', parseFloat(e.target.value) || 0)}
+                          onChange={(val) => updateExcedenteExtra(extra.id, 'valor', val)}
                           className="w-32 p-1 border border-slate-300 rounded font-mono font-bold text-right text-black bg-white focus:ring-1 focus:ring-black focus:outline-none"
                         />
                       </td>
@@ -2739,11 +2978,9 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                       Taxa de Emissão de Boleto (Cobrança)
                     </td>
                     <td className="py-2 px-2 text-right">
-                      <input
-                        type="number"
-                        step="0.01"
+                      <FinancialInput
                         value={taxaBoletoValor}
-                        onChange={(e) => setTaxaBoletoValor(parseFloat(e.target.value) || 0)}
+                        onChange={(val) => setTaxaBoletoValor(val)}
                         className="w-32 p-1 border border-slate-300 rounded font-mono font-bold text-right text-black bg-white focus:ring-1 focus:ring-black focus:outline-none"
                       />
                     </td>
@@ -3043,7 +3280,10 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                             step="0.0001"
                             min="0"
                             max="100"
-                            value={unidadesConfig.find(u => u.unidadeId === row.unidadeId)?.fracaoIdeal ?? row.fracaoIdeal}
+                            value={(() => {
+                              const frac = unidadesConfig.find(u => u.unidadeId === row.unidadeId)?.fracaoIdeal ?? row.fracaoIdeal;
+                              return !frac || Number(frac) === 0 ? '' : frac;
+                            })()}
                             onChange={(e) => handleFracaoUnidadeChange(row.unidadeId, e.target.value)}
                             className="w-[68px] px-1.5 py-0.5 text-[10px] font-mono text-amber-900 bg-amber-50 border border-amber-200 hover:border-amber-400 focus:border-amber-500 focus:ring-1 focus:ring-amber-400 rounded text-right outline-none transition-all"
                           />
@@ -3077,7 +3317,10 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                             type="number"
                             min="0"
                             max="99"
-                            value={unidadesConfig.find(u => u.unidadeId === row.unidadeId)?.moradores ?? row.moradores ?? 2}
+                            value={(() => {
+                              const mor = unidadesConfig.find(u => u.unidadeId === row.unidadeId)?.moradores ?? row.moradores ?? 2;
+                              return mor === 0 ? '' : mor;
+                            })()}
                             onChange={(e) => handleMoradoresUnidadeChange(row.unidadeId, e.target.value)}
                             className="w-[48px] px-1.5 py-0.5 text-[10px] font-mono text-indigo-900 bg-indigo-50 border border-indigo-200 hover:border-indigo-400 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-400 rounded text-center outline-none transition-all"
                           />
@@ -3838,7 +4081,7 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                     <div className="bg-[#f2f7f1] p-3 rounded-xl border border-[#2d5a32]/20 flex items-center justify-between">
                       <span className="text-xs font-bold text-slate-700">Total Arrecadado:</span>
                       <span className="text-base font-mono font-black text-[#1c3220]">
-                        {formatarMoeda(item.totalGeral)}
+                        {formatarMoeda(Number(item.totalGeral) || 0)}
                       </span>
                     </div>
 
@@ -3846,19 +4089,19 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                     <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-600 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
                       <div>
                         <span className="text-slate-400">Ordinárias: </span>
-                        <strong className="text-slate-700">{formatarMoeda(item.totalOrdinarias)}</strong>
+                        <strong className="text-slate-700">{formatarMoeda(Number(item.totalOrdinarias) || 0)}</strong>
                       </div>
                       <div>
                         <span className="text-slate-400">Reserva: </span>
-                        <strong className="text-slate-700">{formatarMoeda(item.totalFundoReserva)}</strong>
+                        <strong className="text-slate-700">{formatarMoeda(Number(item.totalFundoReserva) || 0)}</strong>
                       </div>
                       <div>
                         <span className="text-slate-400">Obras: </span>
-                        <strong className="text-slate-700">{formatarMoeda(item.totalFundoObras)}</strong>
+                        <strong className="text-slate-700">{formatarMoeda(Number(item.totalFundoObras) || 0)}</strong>
                       </div>
                       <div>
                         <span className="text-slate-400">Pintura: </span>
-                        <strong className="text-slate-700">{formatarMoeda(item.totalFundoPintura)}</strong>
+                        <strong className="text-slate-700">{formatarMoeda(Number(item.totalFundoPintura) || 0)}</strong>
                       </div>
                     </div>
 
@@ -3923,7 +4166,7 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                   <div>
                     <h3 className="font-bold text-sm">Salvar Orçamento / Demonstrativo</h3>
                     <p className="text-[11px] text-emerald-200/80">
-                      Guarde um snapshot deste rateio para consultas ou reuso futuro
+                      Guarde ou atualize este rateio em "Banco de Orçamentos & Relatórios Salvos"
                     </p>
                   </div>
                 </div>
@@ -3967,13 +4210,29 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                     required
                     value={tituloSalvar}
                     onChange={(e) => setTituloSalvar(e.target.value)}
-                    placeholder="Ex: Condomínio XYZ - Agosto / 2026 (Versão Final)"
+                    placeholder="Ex: Condomínio XYZ - Agosto / 2026"
                     className="w-full p-2.5 rounded-xl border border-slate-300 font-medium text-slate-800 focus:ring-2 focus:ring-[#2d5a32] focus:border-[#2d5a32] outline-none"
                   />
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Dica: use um nome fácil de identificar para pesquisas posteriores.
+                    O sistema verifica pelo título se este relatório já existe para evitar cópias duplicadas.
                   </p>
                 </div>
+
+                {/* Alerta de Relatório já Existente pelo Título */}
+                {relatorioExistentePorTitulo && (
+                  <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl space-y-1.5 text-amber-950">
+                    <div className="flex items-center gap-2 font-bold text-amber-900">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>Relatório já existente encontrado com este título!</span>
+                    </div>
+                    <p className="text-[11px] text-amber-800 leading-relaxed">
+                      Já existe o arquivo <strong>"{relatorioExistentePorTitulo.titulo}"</strong> (salvo em{' '}
+                      {relatorioExistentePorTitulo.dataSalvamento || 'data anterior'}, no valor de{' '}
+                      <strong>{formatarMoeda(Number(relatorioExistentePorTitulo.totalGeral) || 0)}</strong>).
+                      Você pode <strong>atualizar o arquivo existente</strong> com os novos dados ou criar uma nova cópia.
+                    </p>
+                  </div>
+                )}
 
                 {/* Anotações / Observações */}
                 <div>
@@ -3991,7 +4250,7 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
               </div>
 
               {/* Footer */}
-              <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setModalSalvarAberto(false)}
@@ -3999,13 +4258,34 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                 >
                   Cancelar
                 </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#2d5a32] hover:bg-[#1e3d22] text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>Confirmar & Salvar</span>
-                </button>
+
+                {relatorioExistentePorTitulo ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => salvarOrcamentoComModo('novo')}
+                      className="px-4 py-2 rounded-xl border border-emerald-700 text-emerald-800 hover:bg-emerald-50 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Salvar como Nova Cópia</span>
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 rounded-xl bg-[#2d5a32] hover:bg-[#1e3d22] text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                      <span>Atualizar Relatório Existente</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-xl bg-[#2d5a32] hover:bg-[#1e3d22] text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Confirmar & Salvar</span>
+                  </button>
+                )}
               </div>
             </form>
           </div>
@@ -4025,9 +4305,9 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                   <FileText className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-sm">{orcamentoDetalhes.titulo}</h3>
+                  <h3 className="font-bold text-sm">{orcamentoDetalhes.titulo || 'Relatório Salvo'}</h3>
                   <p className="text-[11px] text-emerald-200/80">
-                    {orcamentoDetalhes.nomeCondominio} • Ref: {orcamentoDetalhes.mesReferencia}
+                    {orcamentoDetalhes.nomeCondominio || 'Condomínio'} • Ref: {orcamentoDetalhes.mesReferencia || '-'}
                   </p>
                 </div>
               </div>
@@ -4047,20 +4327,20 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                 <div>
                   <span className="text-[11px] text-slate-500 block">Total Geral:</span>
                   <strong className="text-sm font-mono text-[#1c3220] font-black">
-                    {formatarMoeda(orcamentoDetalhes.totalGeral)}
+                    {formatarMoeda(Number(orcamentoDetalhes.totalGeral) || 0)}
                   </strong>
                 </div>
                 <div>
                   <span className="text-[11px] text-slate-500 block">Unidades:</span>
-                  <strong className="text-sm font-mono text-slate-800">{orcamentoDetalhes.numeroUnidades} un</strong>
+                  <strong className="text-sm font-mono text-slate-800">{Number(orcamentoDetalhes.numeroUnidades) || 0} un</strong>
                 </div>
                 <div>
                   <span className="text-[11px] text-slate-500 block">Vencimento:</span>
-                  <strong className="text-sm font-mono text-slate-800">{orcamentoDetalhes.vencimentoBoleto}</strong>
+                  <strong className="text-sm font-mono text-slate-800">{orcamentoDetalhes.vencimentoBoleto || '-'}</strong>
                 </div>
                 <div>
                   <span className="text-[11px] text-slate-500 block">Data de Salvamento:</span>
-                  <strong className="text-xs text-slate-800">{orcamentoDetalhes.dataSalvamento}</strong>
+                  <strong className="text-xs text-slate-800">{orcamentoDetalhes.dataSalvamento || '-'}</strong>
                 </div>
               </div>
 
@@ -4075,9 +4355,11 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
               {/* Despesas Ordinárias */}
               <div>
                 <h5 className="font-bold text-slate-800 uppercase tracking-wider mb-2 flex items-center justify-between">
-                  <span>Despesas Ordinárias ({orcamentoDetalhes.despesasOrdinarias.length})</span>
+                  <span>
+                    Despesas Ordinárias ({Array.isArray(orcamentoDetalhes.despesasOrdinarias) ? orcamentoDetalhes.despesasOrdinarias.length : 0})
+                  </span>
                   <span className="font-mono text-[#2d5a32] font-black">
-                    {formatarMoeda(orcamentoDetalhes.totalOrdinarias)}
+                    {formatarMoeda(Number(orcamentoDetalhes.totalOrdinarias) || 0)}
                   </span>
                 </h5>
                 <div className="border border-slate-200 rounded-xl overflow-hidden">
@@ -4090,12 +4372,12 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {orcamentoDetalhes.despesasOrdinarias.map((d) => (
-                        <tr key={d.id} className="hover:bg-slate-50">
-                          <td className="p-2 font-medium text-slate-800">{d.descricao}</td>
-                          <td className="p-2 text-center text-slate-500 font-mono">{d.vencimentoReferencia || '-'}</td>
+                      {(Array.isArray(orcamentoDetalhes.despesasOrdinarias) ? orcamentoDetalhes.despesasOrdinarias : []).map((d, idx) => (
+                        <tr key={d?.id || idx} className="hover:bg-slate-50">
+                          <td className="p-2 font-medium text-slate-800">{d?.descricao || '-'}</td>
+                          <td className="p-2 text-center text-slate-500 font-mono">{d?.vencimentoReferencia || '-'}</td>
                           <td className="p-2 text-right font-mono font-bold text-slate-800">
-                            {formatarMoeda(d.valor)}
+                            {formatarMoeda(Number(d?.valor) || 0)}
                           </td>
                         </tr>
                       ))}
@@ -4105,12 +4387,12 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
               </div>
 
               {/* Despesas Extraordinárias */}
-              {orcamentoDetalhes.despesasExtraordinarias.length > 0 && (
+              {Array.isArray(orcamentoDetalhes.despesasExtraordinarias) && orcamentoDetalhes.despesasExtraordinarias.length > 0 && (
                 <div>
                   <h5 className="font-bold text-slate-800 uppercase tracking-wider mb-2 flex items-center justify-between">
                     <span>Despesas Extraordinárias / Obras ({orcamentoDetalhes.despesasExtraordinarias.length})</span>
                     <span className="font-mono text-[#2d5a32] font-black">
-                      {formatarMoeda(orcamentoDetalhes.totalExtraordinarias)}
+                      {formatarMoeda(Number(orcamentoDetalhes.totalExtraordinarias) || 0)}
                     </span>
                   </h5>
                   <div className="border border-slate-200 rounded-xl overflow-hidden">
@@ -4123,12 +4405,12 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {orcamentoDetalhes.despesasExtraordinarias.map((d) => (
-                          <tr key={d.id} className="hover:bg-slate-50">
-                            <td className="p-2 font-medium text-slate-800">{d.descricao}</td>
-                            <td className="p-2 text-center text-slate-500 font-mono">{d.percentualRateio}%</td>
+                        {orcamentoDetalhes.despesasExtraordinarias.map((d, idx) => (
+                          <tr key={d?.id || idx} className="hover:bg-slate-50">
+                            <td className="p-2 font-medium text-slate-800">{d?.descricao || '-'}</td>
+                            <td className="p-2 text-center text-slate-500 font-mono">{Number(d?.percentualRateio) || 0}%</td>
                             <td className="p-2 text-right font-mono font-bold text-slate-800">
-                              {formatarMoeda(d.valor)}
+                              {formatarMoeda(Number(d?.valor) || 0)}
                             </td>
                           </tr>
                         ))}
@@ -4161,8 +4443,9 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                 <button
                   type="button"
                   onClick={() => {
-                    handleCarregarOrcamento(orcamentoDetalhes);
+                    const itemParaCarregar = orcamentoDetalhes;
                     setOrcamentoDetalhes(null);
+                    handleCarregarOrcamento(itemParaCarregar);
                   }}
                   className="px-5 py-2 rounded-xl bg-[#2d5a32] hover:bg-[#1e3d22] text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
                 >

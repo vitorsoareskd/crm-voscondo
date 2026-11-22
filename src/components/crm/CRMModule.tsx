@@ -70,10 +70,37 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
   const [editingIdCondo, setEditingIdCondo] = useState<{ id: string; newId: string } | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
-  // Servicos Prestados State
-  const [servicosPrestados, setServicosPrestados] = useState<ServicoPrestado[]>(SERVICOS_PRESTADOS_INICIAIS);
+  // Servicos Prestados State (persistido no localStorage e sincronizado no Firestore)
+  const [servicosPrestados, setServicosPrestados] = useState<ServicoPrestado[]>(() => {
+    try {
+      const saved = localStorage.getItem('vos_servicos_prestados');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+      return SERVICOS_PRESTADOS_INICIAIS;
+    } catch {
+      return SERVICOS_PRESTADOS_INICIAIS;
+    }
+  });
   const [buscaServico, setBuscaServico] = useState('');
   const [modalNovoServico, setModalNovoServico] = useState(false);
+
+  useEffect(() => {
+    const unsub = subscribeToCollection<ServicoPrestado>(
+      'servicosPrestados',
+      (data) => setServicosPrestados(data),
+      SERVICOS_PRESTADOS_INICIAIS
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('vos_servicos_prestados', JSON.stringify(servicosPrestados));
+      saveCollectionToFirestore('servicosPrestados', servicosPrestados);
+    } catch {}
+  }, [servicosPrestados]);
 
   // New Servico Prestado Form State
   const [novaData, setNovaData] = useState(new Date().toISOString().split('T')[0]);
@@ -385,7 +412,29 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
 
       {/* SubTab 1: Orçamentos & Calculadora & Kanban */}
       {subTab === 'orcamentos' && (
-        <>
+        <div className="space-y-10">
+          {/* MÓDULO 1 (FLYER BRANCO + VERDE): Gestão e Alertas de Contratos & Agenda */}
+          <section className="space-y-3">
+            <div className="flex items-center gap-3 px-1">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#2d5a32]" />
+              <span className="text-[11px] font-black uppercase tracking-widest text-[#1c3220]">
+                Módulo 01 • Central de Notificações, Agenda & Anotações
+              </span>
+              <div className="h-px flex-1 bg-[#c9dac6]" />
+            </div>
+            <ContratosAlertas condominios={condominios} />
+          </section>
+
+          {/* MÓDULO 2 (FLYER OFF-WHITE + BRANCO + VERDE): Simulador & Motor de Cálculo */}
+          <section className="vos-flyer-offwhite p-5 sm:p-7 space-y-5">
+            <div className="flex items-center gap-3">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#2d5a32]" />
+              <span className="text-[11px] font-black uppercase tracking-widest text-[#1c3220]">
+                Módulo 02 • Pré-Cadastro & Simulador de Precificação
+              </span>
+              <div className="h-px flex-1 bg-[#c9dac6]" />
+            </div>
+
           {/* TOP SECTION: Calculator & Live Pricing Motor */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
             {/* Form Column */}
@@ -704,10 +753,8 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
               </div>
             </div>
           </div>
-
-          {/* Gestão e Alertas de Contratos & Agenda na página inicial da Gestão Comercial (CRM) */}
-          <ContratosAlertas condominios={condominios} />
-        </>
+          </section>
+        </div>
       )}
 
       {/* SubTab 2: 1.3 Tabela de Serviços Extras */}

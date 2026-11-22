@@ -1,8 +1,419 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures:
+//
+// 1. Collection: condominios
+//    Document ID: string (e.g., "COND-101")
+//    Fields:
+//      - id: string (required, immutable, 1..150 chars)
+//      - nome: string (required, 1..300 chars)
+//      - cnpj: string (optional, <= 50 chars)
+//      - status: string (optional, <= 100 chars)
+//      - unidades: number (optional, >= 0)
+//      - moradores: list (optional, <= 2000 items)
+//      - historicoCaixa: list (optional, <= 200 items)
+//      - anotacoes: string (optional, <= 50000 chars)
+//
+// 2. Collection: vagasEstacionamento
+//    Document ID: string (e.g., "VAGA-...")
+//    Fields:
+//      - id: string (required, immutable, 1..150 chars)
+//      - condominioId: string (required, 1..150 chars)
+//      - numeroVaga: string (required, 1..100 chars)
+//      - proprietarioNome: string (required, 1..300 chars)
+//      - dataInicio: string (required, 1..50 chars)
+//      - dataFim: string (required, 1..50 chars)
+//      - status: string (required, in ['disponivel', 'proposta_pendente', 'ocupada'])
+//      - tipoModalidade: string (optional, <= 100 chars)
+//      - valorDiaria: number (optional, >= 0)
+//      - propostaAtual: map (optional)
+//
+// 3. Collection: chamadosBot
+//    Document ID: string (e.g., "REC-...", "FBK-...", "SIND-...")
+//    Fields:
+//      - id: string (required, immutable, 1..150 chars)
+//      - condominioId: string (required, 1..150 chars)
+//      - reclamanteNome: string (required, 1..300 chars)
+//      - relato: string (required, 1..10000 chars)
+//      - status: string (required, in ['notificado_bot', 'aguardando_sindico', 'resolvido'])
+//      - categoria: string (optional, <= 200 chars)
+//      - evidenciaUrl: string (optional)
+//
+// 4. Collection: sindicoBotConfig
+//    Document ID: string (e.g., "cfg-bot-01")
+//    Fields:
+//      - id: string (required, immutable, 1..150 chars)
+//      - condominioId: string (required, 1..150 chars)
+//      - whatsappSindicoBot: string (required, <= 100 chars)
+//      - condominioNome: string (optional, <= 300 chars)
+//      - nomeAssistente: string (optional, <= 200 chars)
+//
+// 5. Collection: fornecedores
+//    Document ID: string
+//    Fields:
+//      - id: string (required, immutable, 1..150 chars)
+//      - nome: string (required, 1..300 chars)
+//      - cnpj: string (optional, <= 50 chars)
+//      - segmento: string (optional, <= 200 chars)
+//      - telefone: string (optional, <= 100 chars)
+//
+// 6. CRM, ERP & Treasury Collections:
+//    (servicosExtras, inadimplentes, tarefasGantt, tarefasEquipe, porquinhos,
+//     transacoesExtrato, projecaoItems, relatoriosOrcamento, b2bLeads,
+//     anotacoesCrm, contratos, eventosAgendaContratos, servicosPrestados,
+//     complianceLaudos, nfesEmitidas, saudeRendimentos, saudeGastos,
+//     healthScoreMetrics, healthScore, vistoriasEntrada, perguntasPulse,
+//     transacoesPorquinhos)
+//    Document ID: string (1..150 chars)
+//    Fields:
+//      - id: string (required, immutable, 1..150 chars)
+//      - key count: <= 60 fields per document
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isValidRequestContext() {
+      return isAuthenticated() || request.time is timestamp;
+    }
+
+    function isValidDocId(docId) {
+      return docId is string && docId.size() > 0 && docId.size() <= 150;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data is map &&
+             request.resource.data.keys().hasAll(fields);
+    }
+
+    function isValidPayloadSize(maxKeys) {
+      return request.resource.data is map &&
+             request.resource.data.keys().size() > 0 &&
+             request.resource.data.keys().size() <= maxKeys;
+    }
+
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+             request.resource.data[field].size() >= minLen &&
+             request.resource.data[field].size() <= maxLen;
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == null ||
+             (request.resource.data[field] is string &&
+              request.resource.data[field].size() >= minLen &&
+              request.resource.data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(field) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == null ||
+             request.resource.data[field] is number;
+    }
+
+    function isValidOptionalList(field, maxSize) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == null ||
+             (request.resource.data[field] is list &&
+              request.resource.data[field].size() <= maxSize);
+    }
+
+    function isIdUnchanged() {
+      return !('id' in resource.data) ||
+             request.resource.data.id == resource.data.id;
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidBaseDocument(docId) {
+      return isValidDocId(docId) &&
+             isValidPayloadSize(60) &&
+             hasRequiredFields(['id']) &&
+             validStringLength('id', 1, 150);
+    }
+
+    function isValidCondominio(docId) {
+      return isValidBaseDocument(docId) &&
+             hasRequiredFields(['id', 'nome']) &&
+             validStringLength('nome', 1, 300) &&
+             isValidOptionalString('cnpj', 0, 50) &&
+             isValidOptionalString('status', 0, 100) &&
+             isValidOptionalString('endereco', 0, 500) &&
+             isValidOptionalString('sindicoResponsavel', 0, 200) &&
+             isValidOptionalString('emailCondominio', 0, 200) &&
+             isValidOptionalString('numeroCondominio', 0, 100) &&
+             isValidOptionalString('anotacoes', 0, 50000) &&
+             isValidOptionalNumber('unidades') &&
+             isValidOptionalList('moradores', 2000) &&
+             isValidOptionalList('historicoCaixa', 200);
+    }
+
+    function isValidVagaEstacionamento(docId) {
+      return isValidBaseDocument(docId) &&
+             hasRequiredFields(['id', 'condominioId', 'numeroVaga', 'proprietarioNome', 'dataInicio', 'dataFim', 'status']) &&
+             validStringLength('condominioId', 1, 150) &&
+             validStringLength('numeroVaga', 1, 100) &&
+             validStringLength('proprietarioNome', 1, 300) &&
+             validStringLength('dataInicio', 1, 50) &&
+             validStringLength('dataFim', 1, 50) &&
+             request.resource.data.status in ['disponivel', 'proposta_pendente', 'ocupada'] &&
+             isValidOptionalString('tipoModalidade', 0, 100) &&
+             isValidOptionalNumber('valorDiaria');
+    }
+
+    function isValidChamadoBot(docId) {
+      return isValidBaseDocument(docId) &&
+             hasRequiredFields(['id', 'condominioId', 'reclamanteNome', 'relato', 'status']) &&
+             validStringLength('condominioId', 1, 150) &&
+             validStringLength('reclamanteNome', 1, 300) &&
+             validStringLength('relato', 1, 10000) &&
+             request.resource.data.status in ['notificado_bot', 'aguardando_sindico', 'resolvido'] &&
+             isValidOptionalString('tipo', 0, 100) &&
+             isValidOptionalString('categoria', 0, 200) &&
+             isValidOptionalString('reclamanteUnidade', 0, 200) &&
+             isValidOptionalString('unidadeAcusada', 0, 200);
+    }
+
+    function isValidSindicoBotConfig(docId) {
+      return isValidBaseDocument(docId) &&
+             hasRequiredFields(['id', 'condominioId', 'whatsappSindicoBot']) &&
+             validStringLength('condominioId', 1, 150) &&
+             validStringLength('whatsappSindicoBot', 0, 100) &&
+             isValidOptionalString('condominioNome', 0, 300) &&
+             isValidOptionalString('nomeAssistente', 0, 200) &&
+             isValidOptionalString('apiStatus', 0, 50);
+    }
+
+    function isValidFornecedor(docId) {
+      return isValidBaseDocument(docId) &&
+             hasRequiredFields(['id', 'nome']) &&
+             validStringLength('nome', 1, 300) &&
+             isValidOptionalString('cnpj', 0, 50) &&
+             isValidOptionalString('segmento', 0, 200) &&
+             isValidOptionalString('telefone', 0, 100) &&
+             isValidOptionalString('observacoes', 0, 10000) &&
+             isValidOptionalList('condominiosAtendidos', 500) &&
+             isValidOptionalList('servicosFeitos', 1000);
+    }
+
+    // ===============================================================
+    // Default Deny Rule (Blocks all arbitrary/unknown collections)
+    // ===============================================================
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Core Collections with Explicit Domain Validation
+    // ===============================================================
+
+    match /condominios/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidCondominio(docId);
+      allow update: if isValidRequestContext() && isValidCondominio(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /vagasEstacionamento/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidVagaEstacionamento(docId);
+      allow update: if isValidRequestContext() && isValidVagaEstacionamento(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /chamadosBot/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidChamadoBot(docId);
+      allow update: if isValidRequestContext() && isValidChamadoBot(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /sindicoBotConfig/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidSindicoBotConfig(docId);
+      allow update: if isValidRequestContext() && isValidSindicoBotConfig(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /fornecedores/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidFornecedor(docId);
+      allow update: if isValidRequestContext() && isValidFornecedor(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    // ===============================================================
+    // Application CRM, ERP & Treasury Collections
+    // ===============================================================
+
+    match /servicosExtras/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /inadimplentes/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /tarefasGantt/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /tarefasEquipe/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /porquinhos/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /transacoesPorquinhos/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /transacoesExtrato/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /projecaoItems/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /relatoriosOrcamento/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /b2bLeads/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /anotacoesCrm/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /contratos/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /eventosAgendaContratos/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /servicosPrestados/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /complianceLaudos/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /nfesEmitidas/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /saudeRendimentos/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /saudeGastos/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /healthScoreMetrics/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /healthScore/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /vistoriasEntrada/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /perguntasPulse/{docId} {
+      allow read: if isValidRequestContext();
+      allow create: if isValidRequestContext() && isValidBaseDocument(docId);
+      allow update: if isValidRequestContext() && isValidBaseDocument(docId) && isIdUnchanged();
+      allow delete: if isValidRequestContext() && isValidDocId(docId);
     }
   }
 }

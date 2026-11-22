@@ -17,7 +17,7 @@ import {
   deleteDoc,
   writeBatch
 } from 'firebase/firestore';
-import { getStorage } from 'firebase/storage';
+import { getStorage, ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import appletConfig from '../../firebase-applet-config.json';
 
 const env = (import.meta as any).env || {};
@@ -34,8 +34,14 @@ const firebaseConfig = {
 // Initialize Firebase App
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
-// Initialize Firebase Auth
+// Initialize Firebase Auth e garante sessão autenticada para regras de segurança do Firestore
 export const auth = getAuth(app);
+
+onAuthStateChanged(auth, (user) => {
+  if (!user) {
+    signInAnonymously(auth).catch(() => {});
+  }
+});
 
 // Initialize Cloud Firestore using specific databaseId if defined
 export const db = firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
@@ -44,6 +50,28 @@ export const db = firebaseConfig.firestoreDatabaseId && firebaseConfig.firestore
 
 // Initialize Firebase Storage
 export const storage = getStorage(app);
+
+// Helper para upload real de evidências (Foto, PDF, Áudio, Vídeo) no Firebase Storage com fallback DataURL
+export async function uploadEvidenciaToStorage(file: File, pasta: string = 'evidencias_bot'): Promise<string> {
+  try {
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const storageRef = ref(storage, `${pasta}/${Date.now()}_${safeName}`);
+    const snapshot = await uploadBytes(storageRef, file);
+    const url = await getDownloadURL(snapshot.ref);
+    return url;
+  } catch (err) {
+    console.warn('Fallback local para evidência (Storage indisponível ou arquivo local):', err);
+    if (file.size <= 950 * 1024) {
+      return await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(file);
+      });
+    }
+    return '';
+  }
+}
 
 // Firestore Collection Helpers - Cache of last serialized collection to prevent feedback loops / flickering
 let isQuotaExceeded = false;
@@ -80,16 +108,29 @@ function stableSerialize<T extends { id: string }>(items: T[]): string {
   }
 }
 
+// Controla se a sincronização completa de coleções administrativas pode gravar/excluir em lote no Firestore
+let canPerformBulkFirestoreSync = false;
+const firestoreHydrated: Record<string, boolean> = {};
+
+export function setBulkFirestoreSyncEnabled(enabled: boolean) {
+  canPerformBulkFirestoreSync = enabled;
+}
+
 export async function saveCollectionToFirestore<T extends { id: string }>(
   collectionName: string,
   items: T[]
 ): Promise<void> {
-  if (isQuotaExceeded || !Array.isArray(items)) return;
+  if (isQuotaExceeded || !Array.isArray(items) || !canPerformBulkFirestoreSync) return;
 
   // Skip initial mount effect so we don't overwrite or trigger feedback loops before user edits
   if (!initialWatchFired[collectionName]) {
     initialWatchFired[collectionName] = true;
     lastSerializedCache[collectionName] = stableSerialize(items);
+    return;
+  }
+
+  // Proteção anti-perda de dados: não executa exclusão em lote enquanto a coleção ainda não recebeu o snapshot inicial do Firestore
+  if (!firestoreHydrated[collectionName]) {
     return;
   }
 
@@ -203,26 +244,33 @@ export function subscribeToCollection<T extends { id: string }>(
         });
 
         const isDataCleared = localStorage.getItem('vos_data_cleared') === 'true';
+        firestoreHydrated[collectionName] = true;
         let finalItems: T[] = items;
 
         if (items.length === 0) {
           if (isDataCleared) {
             finalItems = [];
           } else if (initialFallbackItems && initialFallbackItems.length > 0) {
+            // Só usa o fallback inicial se o usuário nunca tiver salvo essa coleção localmente
             finalItems = initialFallbackItems;
           } else {
             finalItems = [];
           }
-        } else if (!isDataCleared && initialFallbackItems && initialFallbackItems.length > 0) {
+        } else if (
+          !isDataCleared &&
+          collectionName === 'condominios' &&
+          initialFallbackItems &&
+          initialFallbackItems.length > 0
+        ) {
+          // Apenas para condomínios garantimos a preservação de templatesRelatorio do condomínio base se existente
           const mergedMap = new Map<string, T>();
           for (const item of items) {
             mergedMap.set(String(item.id), item);
           }
           for (const initItem of initialFallbackItems) {
             const existing = mergedMap.get(String(initItem.id));
-            if (!existing) {
-              mergedMap.set(String(initItem.id), initItem);
-            } else if (
+            if (
+              existing &&
               (initItem as any).templatesRelatorio &&
               !(existing as any).templatesRelatorio
             ) {
@@ -239,6 +287,33 @@ export function subscribeToCollection<T extends { id: string }>(
             }
           }
           finalItems = Array.from(mergedMap.values());
+        }
+
+        // Preservar moradores importados localmente caso o documento do Firestore venha sem o array moradores atualizado
+        if (collectionName === 'condominios' && !isDataCleared) {
+          try {
+            const backupMapRaw = localStorage.getItem('vos_moradores_backup');
+            const backupMap: Record<string, any[]> = backupMapRaw ? JSON.parse(backupMapRaw) : {};
+            const localCondosRaw = localStorage.getItem('vos_condominios');
+            const localCondos: any[] = localCondosRaw ? JSON.parse(localCondosRaw) : [];
+
+            finalItems = finalItems.map((item: any) => {
+              const idStr = String(item.id);
+              const fromFirestore = Array.isArray(item.moradores) ? item.moradores : [];
+              const fromBackup = Array.isArray(backupMap[idStr]) ? backupMap[idStr] : [];
+              const localFound = localCondos.find((c) => c && String(c.id) === idStr);
+              const fromLocal = Array.isArray(localFound?.moradores) ? localFound.moradores : [];
+
+              const bestMoradores =
+                fromFirestore.length >= fromBackup.length && fromFirestore.length >= fromLocal.length
+                  ? fromFirestore
+                  : fromBackup.length >= fromLocal.length
+                  ? fromBackup
+                  : fromLocal;
+
+              return bestMoradores.length > 0 ? { ...item, moradores: bestMoradores } : item;
+            });
+          } catch {}
         }
 
         const incomingSerialized = stableSerialize(finalItems);

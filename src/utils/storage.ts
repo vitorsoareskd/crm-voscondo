@@ -21,8 +21,9 @@ export function loadFromStorage<T>(key: string, fallback: T): T {
       if (Array.isArray(fallback)) {
         if (Array.isArray(parsed)) {
           const validItems = parsed.filter((item) => item && typeof item === 'object');
-          // If local storage has an empty array (from previous clear) and user has not explicitly cleared data, restore real fallback data
-          if (validItems.length === 0 && fallback.length > 0 && !isCleared) {
+          // Se o usuário apagou todos os itens (array vazio salvo no localStorage), respeita o array vazio!
+          // Apenas para condomínios (se nunca foi limpo explicitamente) mantém o fallback inicial caso esteja vazio.
+          if (validItems.length === 0 && fallback.length > 0 && !isCleared && key === 'vos_condominios') {
             return fallback;
           }
           return validItems as unknown as T;
@@ -68,6 +69,24 @@ export function clearAllAppData(): void {
   localStorage.setItem('vos_data_cleared', 'true');
   Object.values(STORAGE_KEYS).forEach((key) => {
     localStorage.setItem(key, JSON.stringify([]));
+  });
+  const extraKeys = [
+    'vos_b2b_leads',
+    'vos_anotacoes_crm',
+    'vos_contratos_alertas',
+    'vos_eventos_agenda_contratos',
+    'vos_servicos_prestados',
+    'vos_chamados_bot',
+    'vos_vagas_estacionamento',
+    'vos_compliance_laudos_v2',
+    'vos_moradores_backup',
+    'vos_treasury_nfes',
+    'vos_saude_rendimentos',
+    'vos_saude_gastos',
+    'vos_health_score'
+  ];
+  extraKeys.forEach((k) => {
+    localStorage.setItem(k, k === 'vos_moradores_backup' ? JSON.stringify({}) : JSON.stringify([]));
   });
 }
 

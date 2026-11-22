@@ -1,20 +1,27 @@
-import React, { useState } from 'react';
-import { Fornecedor, Condominio } from '../../types';
+import React, { useState, useEffect } from 'react';
+import { Fornecedor, Condominio, UserProfile } from '../../types';
+import { saveDocumentToFirestore, deleteDocumentFromFirestore } from '../../lib/firebase';
 import { Plus, Star, Users, Search, Filter, Trash2, Building2, Tag, X, Check, Settings, Phone, Mail, FileText, AlertCircle, Sparkles, Pencil } from 'lucide-react';
 
 interface FornecedoresSectionProps {
   fornecedores: Fornecedor[];
   setFornecedores: React.Dispatch<React.SetStateAction<Fornecedor[]>>;
   condominios: Condominio[];
+  currentUser?: UserProfile;
 }
 
 export const FornecedoresSection: React.FC<FornecedoresSectionProps> = ({
   fornecedores,
   setFornecedores,
-  condominios = []
+  condominios = [],
+  currentUser
 }) => {
-  // Segment Management State
-  const [segmentos, setSegmentos] = useState<string[]>([
+  const condominioFixoSindico =
+    currentUser?.role === 'sindico'
+      ? currentUser.condominioNome || condominios[0]?.nome || ''
+      : '';
+  // Segment Management State (persistido no localStorage)
+  const SEGMENTOS_PADRAO = [
     'Banco',
     'Limpeza',
     'Portaria',
@@ -23,7 +30,26 @@ export const FornecedoresSection: React.FC<FornecedoresSectionProps> = ({
     'Segurança',
     'Jardinagem',
     'Engenharia'
-  ]);
+  ];
+
+  const [segmentos, setSegmentos] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('vos_segmentos_fornecedores');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+      return SEGMENTOS_PADRAO;
+    } catch {
+      return SEGMENTOS_PADRAO;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('vos_segmentos_fornecedores', JSON.stringify(segmentos));
+    } catch {}
+  }, [segmentos]);
   const [novoSegmento, setNovoSegmento] = useState('');
   const [showGerenciarSegmentos, setShowGerenciarSegmentos] = useState(false);
   const [segmentoSucessoMsg, setSegmentoSucessoMsg] = useState<string | null>(null);
@@ -162,7 +188,11 @@ export const FornecedoresSection: React.FC<FornecedoresSectionProps> = ({
     e.preventDefault();
     if (!fornecedorParaEditar || !editNome.trim()) return;
 
-    const condsList = editSelectedCondoIds.length > 0 ? editSelectedCondoIds : ['Vários Prédios'];
+    const condsList = condominioFixoSindico
+      ? [condominioFixoSindico]
+      : editSelectedCondoIds.length > 0
+      ? editSelectedCondoIds
+      : ['Vários Prédios'];
     const condStr = condsList.join(' / ');
 
     const updatedForn: Fornecedor = {
@@ -180,6 +210,7 @@ export const FornecedoresSection: React.FC<FornecedoresSectionProps> = ({
     };
 
     setFornecedores((prev) => prev.map((item) => (item.id === fornecedorParaEditar.id ? updatedForn : item)));
+    saveDocumentToFirestore('fornecedores', updatedForn);
     setFornecedorParaEditar(null);
   };
 
@@ -210,11 +241,15 @@ export const FornecedoresSection: React.FC<FornecedoresSectionProps> = ({
     e.preventDefault();
     if (!nome.trim()) return;
 
-    const condsList = selectedCondoIds.length > 0 ? selectedCondoIds : ['Vários Prédios'];
+    const condsList = condominioFixoSindico
+      ? [condominioFixoSindico]
+      : selectedCondoIds.length > 0
+      ? selectedCondoIds
+      : ['Vários Prédios'];
     const condStr = condsList.join(' / ');
 
     const newForn: Fornecedor = {
-      id: `FORN-${Math.floor(10 + Math.random() * 90)}`,
+      id: `FORN-${Date.now()}-${Math.floor(10 + Math.random() * 90)}`,
       nome: nome.trim(),
       cnpj: cnpj.trim() || '00.000.000/0001-00',
       condominioAtendido: condStr,
@@ -228,6 +263,7 @@ export const FornecedoresSection: React.FC<FornecedoresSectionProps> = ({
     };
 
     setFornecedores([newForn, ...fornecedores]);
+    saveDocumentToFirestore('fornecedores', newForn);
 
     // Reset Form
     setNome('');
@@ -248,6 +284,7 @@ export const FornecedoresSection: React.FC<FornecedoresSectionProps> = ({
 
   const confirmarExclusaoFornecedor = () => {
     if (fornecedorParaExcluir) {
+      deleteDocumentFromFirestore('fornecedores', fornecedorParaExcluir.id);
       setFornecedores((prev) => prev.filter((f) => f.id !== fornecedorParaExcluir.id));
       setFornecedorParaExcluir(null);
     }
@@ -267,15 +304,16 @@ export const FornecedoresSection: React.FC<FornecedoresSectionProps> = ({
     // Segment filter
     const matchSegmento = filtroSegmento === 'todos' || f.segmento === filtroSegmento;
 
-    // Condominium filter
+    // Condominium filter (isolado para o condomínio do síndico quando logado como síndico)
     let matchCondominio = true;
-    if (filtroCondominio !== 'todos') {
+    const alvoCondo = condominioFixoSindico || (filtroCondominio !== 'todos' ? filtroCondominio : '');
+    if (alvoCondo) {
       if (f.condominiosAtendidos && f.condominiosAtendidos.length > 0) {
         matchCondominio = f.condominiosAtendidos.some(
-          (c) => c.toLowerCase() === filtroCondominio.toLowerCase()
+          (c) => c.toLowerCase() === alvoCondo.toLowerCase()
         );
       } else {
-        matchCondominio = f.condominioAtendido.toLowerCase().includes(filtroCondominio.toLowerCase());
+        matchCondominio = f.condominioAtendido.toLowerCase().includes(alvoCondo.toLowerCase());
       }
     }
 
@@ -717,10 +755,13 @@ export const FornecedoresSection: React.FC<FornecedoresSectionProps> = ({
               </div>
             ) : (
               fornecedoresFiltrados.map((f) => {
-                const condsAtendidosList =
+                const condsAtendidosListRaw =
                   f.condominiosAtendidos && f.condominiosAtendidos.length > 0
                     ? f.condominiosAtendidos
                     : f.condominioAtendido.split(' / ');
+                const condsAtendidosList = condominioFixoSindico
+                  ? condsAtendidosListRaw.filter((c) => c.trim().toLowerCase() === condominioFixoSindico.toLowerCase())
+                  : condsAtendidosListRaw;
 
                 return (
                   <div
@@ -962,61 +1003,70 @@ export const FornecedoresSection: React.FC<FornecedoresSectionProps> = ({
               {/* Condominios Atendidos */}
               <div className="bg-[#f8faf6] p-3 rounded-xl border border-slate-200 space-y-2">
                 <label className="block text-xs font-bold text-slate-800">
-                  Condomínios Atendidos ({editSelectedCondoIds.length})
+                  Condomínios Atendidos ({condominioFixoSindico ? 1 : editSelectedCondoIds.length})
                 </label>
-                <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto p-1 bg-white rounded-lg border border-slate-200">
-                  {condominios.map((c) => {
-                    const checked = editSelectedCondoIds.includes(c.nome);
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => handleToggleEditCondo(c.nome)}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
-                          checked
-                            ? 'bg-[#2d5a32] text-white'
-                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                        }`}
-                      >
-                        {checked && <Check className="w-3 h-3" />}
-                        <span>{c.nome}</span>
-                      </button>
-                    );
-                  })}
-                  {editOutrosCondominios.map((cNome) => (
-                    <span
-                      key={cNome}
-                      className="bg-[#2d5a32] text-white px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1"
-                    >
-                      <span>{cNome}</span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveEditCustomCondo(cNome)}
-                        className="hover:text-rose-300 ml-1 cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
+                {condominioFixoSindico ? (
+                  <div className="p-2 bg-white rounded-lg border border-slate-200 text-xs font-bold text-[#1c3220] flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-[#2d5a32]" />
+                    <span>{condominioFixoSindico} (Condomínio Vinculado)</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto p-1 bg-white rounded-lg border border-slate-200">
+                      {condominios.map((c) => {
+                        const checked = editSelectedCondoIds.includes(c.nome);
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => handleToggleEditCondo(c.nome)}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                              checked
+                                ? 'bg-[#2d5a32] text-white'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            {checked && <Check className="w-3 h-3" />}
+                            <span>{c.nome}</span>
+                          </button>
+                        );
+                      })}
+                      {editOutrosCondominios.map((cNome) => (
+                        <span
+                          key={cNome}
+                          className="bg-[#2d5a32] text-white px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1"
+                        >
+                          <span>{cNome}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveEditCustomCondo(cNome)}
+                            className="hover:text-rose-300 ml-1 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
 
-                <div className="flex items-center gap-2 pt-1">
-                  <input
-                    type="text"
-                    placeholder="Adicionar outro condomínio..."
-                    value={editCustomCondoInput}
-                    onChange={(e) => setEditCustomCondoInput(e.target.value)}
-                    onKeyDown={handleAddEditCustomCondo}
-                    className="p-1.5 border rounded-lg text-xs flex-1 bg-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddEditCustomCondo}
-                    className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 font-bold text-xs rounded-lg cursor-pointer"
-                  >
-                    + Add
-                  </button>
-                </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        placeholder="Adicionar outro condomínio..."
+                        value={editCustomCondoInput}
+                        onChange={(e) => setEditCustomCondoInput(e.target.value)}
+                        onKeyDown={handleAddEditCustomCondo}
+                        className="p-1.5 border rounded-lg text-xs flex-1 bg-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddEditCustomCondo}
+                        className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 font-bold text-xs rounded-lg cursor-pointer"
+                      >
+                        + Add
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Avaliações */}

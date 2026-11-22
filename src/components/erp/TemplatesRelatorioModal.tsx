@@ -9,9 +9,10 @@ interface TemplatesRelatorioModalProps {
   onSave: (templates: TemplateRelatorio) => void;
   condominioName: string;
   quantidadeUnidades: number;
+  inline?: boolean;
 }
 
-export default function TemplatesRelatorioModal({ isOpen, onClose, templatesRelatorio, onSave, condominioName, quantidadeUnidades }: TemplatesRelatorioModalProps) {
+export default function TemplatesRelatorioModal({ isOpen, onClose, templatesRelatorio, onSave, condominioName, quantidadeUnidades, inline = false }: TemplatesRelatorioModalProps) {
   const [despesasPadrao, setDespesasPadrao] = useState<string[]>(
     templatesRelatorio?.despesasPadrao && templatesRelatorio.despesasPadrao.length > 0 
       ? templatesRelatorio.despesasPadrao 
@@ -39,6 +40,7 @@ export default function TemplatesRelatorioModal({ isOpen, onClose, templatesRela
   const [textoExcel, setTextoExcel] = useState('');
   const [feedbackExcel, setFeedbackExcel] = useState<{ tipo: 'sucesso' | 'erro'; msg: string } | null>(null);
   const [feedbackCopy, setFeedbackCopy] = useState(false);
+  const [feedbackSalvo, setFeedbackSalvo] = useState(false);
 
   const totalFracaoIdeal = useMemo(() => {
     return unidadesPadrao.reduce((acc, u) => acc + (Number(u.fracaoIdeal) || 0), 0);
@@ -225,28 +227,35 @@ export default function TemplatesRelatorioModal({ isOpen, onClose, templatesRela
       aguaComposicao,
       unidadesPadrao
     });
-    onClose();
+    if (inline) {
+      setFeedbackSalvo(true);
+      setTimeout(() => setFeedbackSalvo(false), 2500);
+    } else {
+      onClose();
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-slate-50 w-full max-w-3xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden border border-slate-200">
-        <div className="px-6 py-5 border-b border-slate-200 bg-white flex items-center justify-between sticky top-0 z-10">
+    <div className={inline ? 'w-full' : 'fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4'}>
+      <div className={inline ? 'bg-[#f4f7f2] w-full rounded-2xl flex flex-col overflow-hidden border border-[#cdddc9]' : 'bg-slate-50 w-full max-w-3xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden border border-slate-200'}>
+        <div className={`px-6 py-4 border-b border-slate-200 bg-white flex items-center justify-between ${inline ? '' : 'sticky top-0 z-10'}`}>
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-purple-100 flex items-center justify-center text-purple-600">
+            <div className="w-10 h-10 rounded-xl bg-[#e8f0e6] flex items-center justify-center text-[#2d5a32]">
               <Settings className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-xl font-bold text-slate-800 tracking-tight">Templates de Relatório</h2>
+              <h2 className="text-lg font-bold text-[#1c3220] tracking-tight">Templates de Relatório</h2>
               <p className="text-xs text-slate-500 mt-0.5">Módulo 2.5 • {condominioName}</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
-            <X className="w-5 h-5" />
-          </button>
+          {!inline && (
+            <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-8">
+        <div className={inline ? 'p-5 sm:p-6 space-y-6' : 'flex-1 overflow-y-auto p-6 space-y-8'}>
           
           {/* 1. Despesas Ordinárias */}
           <div className="space-y-4">
@@ -625,11 +634,18 @@ export default function TemplatesRelatorioModal({ isOpen, onClose, templatesRela
 
         </div>
 
-        <div className="p-4 bg-white border-t border-slate-200 flex justify-end gap-3 sticky bottom-0 z-10">
-          <button onClick={onClose} className="px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
-            Cancelar
-          </button>
-          <button onClick={handleSave} className="px-5 py-2.5 text-sm font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-xl transition-colors flex items-center gap-2 shadow-sm">
+        <div className={`p-4 bg-white border-t border-slate-200 flex items-center justify-end gap-3 ${inline ? '' : 'sticky bottom-0 z-10'}`}>
+          {feedbackSalvo && (
+            <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4" /> Templates salvos com sucesso!
+            </span>
+          )}
+          {!inline && (
+            <button onClick={onClose} className="px-5 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer">
+              Cancelar
+            </button>
+          )}
+          <button onClick={handleSave} className="px-5 py-2.5 text-sm font-bold text-white bg-[#2d5a32] hover:bg-[#1f4223] rounded-xl transition-colors flex items-center gap-2 shadow-sm cursor-pointer">
             <Save className="w-4 h-4" /> Salvar Templates
           </button>
         </div>

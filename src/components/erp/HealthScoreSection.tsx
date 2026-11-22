@@ -548,7 +548,7 @@ export const HealthScoreSection: React.FC<HealthScoreSectionProps> = ({
 
   // Sorteio / Seleção Automática conforme a quantidade de perguntas definida pelo usuário
   const handleSortearMontagemMensal = () => {
-    const shuffle = <T,>(arr: T[]): T[] => [...arr].sort(() => Math.random() - 0.5);
+    const shuffle = (arr: PerguntaPulseItem[]): PerguntaPulseItem[] => [...arr].sort(() => Math.random() - 0.5);
 
     const desempenhoPool = shuffle(perguntasPulse.filter((p) => p.segmentoId >= 1 && p.segmentoId <= 5));
     const pedagioPool = shuffle(perguntasPulse.filter((p) => p.segmentoId === 6));

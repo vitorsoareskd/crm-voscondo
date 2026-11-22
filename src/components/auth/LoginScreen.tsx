@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
-import { UserProfile, UserRole } from '../../types';
-import { Lock, Mail, Eye, EyeOff, ShieldCheck, Building2, UserCheck, KeyRound, AlertCircle, ArrowRight } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { Condominio, MoradorCondominio, UserProfile, UserRole } from '../../types';
+import { Lock, Mail, Eye, EyeOff, ShieldCheck, Building2, UserCheck, AlertCircle, ArrowRight } from 'lucide-react';
 import { auth } from '../../lib/firebase';
 import { signInAnonymously } from 'firebase/auth';
 
 interface LoginScreenProps {
   onLoginSuccess: (user: UserProfile) => void;
+  condominios?: Condominio[];
 }
 
 export const MOCK_PROFILES: Record<UserRole, UserProfile> = {
@@ -39,7 +40,7 @@ export const MOCK_PROFILES: Record<UserRole, UserProfile> = {
   },
 };
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
+export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, condominios = [] }) => {
   const [selectedRole, setSelectedRole] = useState<UserRole>('vos_adm');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -47,16 +48,48 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
+  // Consolida todos os moradores de todos os condomínios (estado + backup local) com vínculo estrito ao condominioId
+  const todosMoradoresPorCondominio = useMemo(() => {
+    let backupMap: Record<string, MoradorCondominio[]> = {};
+    try {
+      const raw = localStorage.getItem('vos_moradores_backup');
+      if (raw) backupMap = JSON.parse(raw);
+    } catch {}
+
+    const resultado: { condominio: Condominio; morador: MoradorCondominio }[] = [];
+
+    condominios.forEach((c) => {
+      const lista =
+        Array.isArray(c.moradores) && c.moradores.length > 0
+          ? c.moradores
+          : Array.isArray(backupMap[c.id])
+          ? backupMap[c.id]
+          : [];
+
+      lista.forEach((m) => {
+        resultado.push({
+          condominio: c,
+          morador: {
+            ...m,
+            condominioId: c.id,
+            condominioNome: c.nome
+          }
+        });
+      });
+    });
+
+    return resultado;
+  }, [condominios]);
+
   const handleRoleChange = (role: UserRole) => {
     setSelectedRole(role);
     setError('');
-    if (role === 'vos_adm') {
-      setEmail('adm@voscondo.com');
-    } else if (role === 'sindico') {
-      setEmail('residencialcabralcruz@gmail.com');
-    } else {
-      setEmail('morador@cabralcruz.com.br');
-    }
+    setEmail('');
+    setPassword('');
+  };
+
+  const extrair6PrimeirosDigitos = (doc?: string): string => {
+    return (doc || '').replace(/\D/g, '').slice(0, 6);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -65,50 +98,175 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     setIsLoading(true);
 
     const cleanEmail = email.trim().toLowerCase();
+    const cleanPassDigits = password.replace(/\D/g, '').slice(0, 6);
 
-    // Se for VOS Adm e digitou senha incorreta (quando não está vazia), valida a senha padrão @Vitor0717
-    if (
-      selectedRole === 'vos_adm' &&
-      password.trim() !== '' &&
-      password !== '@Vitor0717' &&
-      password !== '123456'
-    ) {
+    // 1. AUTENTICAÇÃO VOS ADM
+    if (selectedRole === 'vos_adm') {
+      if (password !== '@Vitor0717' && password !== '123456') {
+        setIsLoading(false);
+        setError('Credencial inválida para VOS Adm. Informe a senha administrativa oficial.');
+        return;
+      }
+
+      try {
+        await signInAnonymously(auth).catch(() => {});
+      } catch {}
+
+      const admProfile: UserProfile = {
+        ...MOCK_PROFILES.vos_adm,
+        email: cleanEmail || MOCK_PROFILES.vos_adm.email
+      };
+      sessionStorage.setItem('vos_user_email', admProfile.email);
+      sessionStorage.setItem('vos_user_role', admProfile.role);
       setIsLoading(false);
-      setError('Senha incorreta para VOS Adm. Use a credencial oficial ou clique em Preencher Credenciais.');
+      onLoginSuccess(admProfile);
       return;
     }
 
-    try {
-      await signInAnonymously(auth).catch(() => {});
-    } catch (err) {
-      console.warn('Firebase Auth notice:', err);
+    // Validação comum para Síndico e Morador: exigir e-mail e 6 primeiros dígitos do CPF
+    if (!cleanEmail) {
+      setIsLoading(false);
+      setError('Informe o seu e-mail cadastrado no condomínio.');
+      return;
     }
 
-    const baseProfile = MOCK_PROFILES[selectedRole];
-    const finalProfile: UserProfile = {
-      ...baseProfile,
-      email: cleanEmail || baseProfile.email,
-    };
-
-    sessionStorage.setItem('vos_user_email', finalProfile.email);
-    sessionStorage.setItem('vos_user_role', finalProfile.role);
-    setIsLoading(false);
-    onLoginSuccess(finalProfile);
-  };
-
-  const fillDemoCredentials = () => {
-    if (selectedRole === 'vos_adm') {
-      setEmail('adm@voscondo.com');
-      setPassword('@Vitor0717');
-    } else if (selectedRole === 'sindico') {
-      setEmail('residencialcabralcruz@gmail.com');
-      setPassword('123456');
-    } else {
-      setEmail('morador@cabralcruz.com.br');
-      setPassword('123456');
+    if (cleanPassDigits.length !== 6) {
+      setIsLoading(false);
+      setError('A senha deve conter os 6 primeiros dígitos do seu CPF (apenas números).');
+      return;
     }
-    setError('');
+
+    // 2. AUTENTICAÇÃO MORADOR (E-mail cadastrado na planilha + 6 primeiros dígitos do CPF)
+    if (selectedRole === 'morador') {
+      const registroEncontrado = todosMoradoresPorCondominio.find(({ morador }) => {
+        const emailMorador = (morador.email || '').trim().toLowerCase();
+        const cpf6 = extrair6PrimeirosDigitos(morador.documento);
+        return emailMorador === cleanEmail && cpf6 === cleanPassDigits && cpf6.length === 6;
+      });
+
+      if (!registroEncontrado) {
+        setIsLoading(false);
+        setError(
+          'E-mail não encontrado ou os 6 primeiros dígitos do CPF não conferem com a planilha do seu condomínio.'
+        );
+        return;
+      }
+
+      try {
+        await signInAnonymously(auth).catch(() => {});
+      } catch {}
+
+      const { condominio, morador } = registroEncontrado;
+      const blocoPrefix = morador.bloco && morador.bloco !== 'Único' ? `${morador.bloco} - ` : '';
+      const moradorProfile: UserProfile = {
+        uid: morador.id,
+        nome: morador.nomeMorador,
+        email: morador.email,
+        role: 'morador',
+        condominioId: condominio.id,
+        condominioNome: condominio.nome,
+        unidade: `${blocoPrefix}Unid. ${morador.unidade} (${morador.especificidade})`,
+        whatsapp: morador.whatsapp || morador.telefone || '',
+        vagaVinculada: morador.vagaGaragem || `Vaga Unid. ${morador.unidade}`
+      };
+
+      sessionStorage.setItem('vos_user_email', moradorProfile.email);
+      sessionStorage.setItem('vos_user_role', moradorProfile.role);
+      setIsLoading(false);
+      onLoginSuccess(moradorProfile);
+      return;
+    }
+
+    // 3. AUTENTICAÇÃO SÍNDICO (EXCLUSIVA PARA O CADASTRO APONTADO COMO SÍNDICO NA BASE)
+    if (selectedRole === 'sindico') {
+      // Verifica se este e-mail + 6 primeiros dígitos do CPF existem na planilha de moradores
+      const todosRegistrosDesteLogin = todosMoradoresPorCondominio.filter(({ morador }) => {
+        const emailMorador = (morador.email || '').trim().toLowerCase();
+        const cpf6 = extrair6PrimeirosDigitos(morador.documento);
+        return emailMorador === cleanEmail && cpf6 === cleanPassDigits && cpf6.length === 6;
+      });
+
+      // Filtra apenas o cadastro que foi explicitamente apontado como Síndico (isSindico === true)
+      const sindicoApontadoNaBase = todosRegistrosDesteLogin.find(({ morador }) => morador.isSindico === true);
+
+      // Caso o usuário esteja cadastrado na planilha como morador/proprietário mas NÃO esteja apontado como Síndico, bloqueia!
+      if (todosRegistrosDesteLogin.length > 0 && !sindicoApontadoNaBase) {
+        setIsLoading(false);
+        setError(
+          'Acesso negado ao perfil Síndico: este e-mail pertence a um cadastro de Morador/Proprietário que não está apontado como Síndico Oficial do condomínio. Utilize a aba "Morador" para entrar.'
+        );
+        return;
+      }
+
+      // Fallback apenas caso o condomínio ainda não tenha nenhum morador marcado como isSindico na base e utilize o e-mail institucional do condomínio
+      const condoDireto = !sindicoApontadoNaBase
+        ? condominios.find((c) => {
+            const listaMoradoresCondo =
+              todosMoradoresPorCondominio
+                .filter((item) => item.condominio.id === c.id)
+                .map((item) => item.morador);
+            const jaTemSindicoApontadoNoCondo = listaMoradoresCondo.some((m) => m.isSindico === true);
+            if (jaTemSindicoApontadoNoCondo) return false;
+
+            const emailCondo = (c.emailCondominio || '').trim().toLowerCase();
+            if (emailCondo !== cleanEmail) return false;
+            const cnpj6 = extrair6PrimeirosDigitos(c.cnpj);
+            return cnpj6 === cleanPassDigits;
+          })
+        : undefined;
+
+      if (!sindicoApontadoNaBase && !condoDireto) {
+        setIsLoading(false);
+        setError(
+          'Acesso restrito ao Síndico Oficial apontado na Base do Condomínio. Verifique o e-mail cadastrado e os 6 primeiros dígitos do CPF.'
+        );
+        return;
+      }
+
+      try {
+        await signInAnonymously(auth).catch(() => {});
+      } catch {}
+
+      const condoAlvo = sindicoApontadoNaBase ? sindicoApontadoNaBase.condominio : condoDireto!;
+      const moradorAlvo = sindicoApontadoNaBase?.morador;
+
+      const blocoPrefix =
+        moradorAlvo?.bloco && moradorAlvo.bloco !== 'Único' ? `${moradorAlvo.bloco} - ` : '';
+
+      const sindicoProfile: UserProfile = {
+        uid: moradorAlvo?.id || `sind-${condoAlvo.id}`,
+        nome: moradorAlvo?.nomeMorador || `${condoAlvo.sindicoResponsavel || 'Síndico'} (${condoAlvo.nome})`,
+        email: cleanEmail,
+        role: 'sindico',
+        condominioId: condoAlvo.id,
+        condominioNome: condoAlvo.nome,
+        unidade: moradorAlvo
+          ? `${blocoPrefix}Unid. ${moradorAlvo.unidade} (${moradorAlvo.especificidade})`
+          : 'Administração / Sindicância',
+        whatsapp: moradorAlvo?.whatsapp || moradorAlvo?.telefone || condoAlvo.numeroCondominio || '',
+        vagaVinculada:
+          moradorAlvo?.vagaGaragem || (moradorAlvo ? `Vaga Unid. ${moradorAlvo.unidade}` : 'G1-01')
+      };
+
+      sessionStorage.setItem('vos_user_email', sindicoProfile.email);
+      sessionStorage.setItem('vos_user_role', sindicoProfile.role);
+      setIsLoading(false);
+      onLoginSuccess(sindicoProfile);
+    }
   };
+
+  const emailPlaceholder =
+    selectedRole === 'sindico' || selectedRole === 'morador'
+      ? 'insira o e-mail cadastrado app Ucondo'
+      : MOCK_PROFILES.vos_adm.email;
+
+  const passwordPlaceholder =
+    selectedRole === 'sindico' || selectedRole === 'morador'
+      ? 'insira 6 primeiros digitos do seu CPF'
+      : '••••••••••••';
+
+  const roleLabel =
+    selectedRole === 'vos_adm' ? 'VOS ADM' : selectedRole === 'sindico' ? 'SINDICO' : 'MORADOR';
 
   return (
     <div className="min-h-screen bg-[#122b17] text-white flex items-center justify-center p-4 sm:p-8 relative overflow-hidden font-sans">
@@ -203,7 +361,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
                 <label className="block text-[11px] font-bold text-emerald-200/90 uppercase tracking-wider">
-                  E-MAIL DE ACESSO ({selectedRole.toUpperCase()})
+                  E-MAIL DE ACESSO ({roleLabel})
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-emerald-400">
@@ -211,10 +369,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                   </div>
                   <input
                     type="email"
+                    required={selectedRole !== 'vos_adm'}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder={MOCK_PROFILES[selectedRole].email}
-                    className="w-full pl-11 pr-4 py-3 bg-[#0f2413] border border-[#2d5e37] focus:border-amber-400 focus:ring-2 focus:ring-amber-500/20 rounded-2xl text-sm text-white placeholder-emerald-600/70 focus:outline-none transition-all font-medium"
+                    placeholder={emailPlaceholder}
+                    className="w-full pl-11 pr-4 py-3 bg-[#0f2413] border border-[#2d5e37] focus:border-amber-400 focus:ring-2 focus:ring-amber-500/20 rounded-2xl text-sm text-white placeholder-emerald-500/80 focus:outline-none transition-all font-medium"
                   />
                 </div>
               </div>
@@ -229,10 +388,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                   </div>
                   <input
                     type={showPassword ? 'text' : 'password'}
+                    required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••••••"
-                    className="w-full pl-11 pr-12 py-3 bg-[#0f2413] border border-[#2d5e37] focus:border-amber-400 focus:ring-2 focus:ring-amber-500/20 rounded-2xl text-sm text-white placeholder-emerald-600/70 focus:outline-none transition-all font-medium"
+                    placeholder={passwordPlaceholder}
+                    className="w-full pl-11 pr-12 py-3 bg-[#0f2413] border border-[#2d5e37] focus:border-amber-400 focus:ring-2 focus:ring-amber-500/20 rounded-2xl text-sm text-white placeholder-emerald-500/80 focus:outline-none transition-all font-medium"
                   />
                   <button
                     type="button"
@@ -259,17 +419,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                   </>
                 )}
               </button>
-
-              <div className="pt-3 border-t border-[#2d5d36] text-center">
-                <button
-                  type="button"
-                  onClick={fillDemoCredentials}
-                  className="text-xs text-emerald-300 hover:text-amber-300 font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5"
-                >
-                  <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Preencher credenciais do perfil selecionado</span>
-                </button>
-              </div>
             </form>
           </div>
         </div>

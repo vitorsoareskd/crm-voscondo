@@ -16,19 +16,19 @@ export const CondominioModal: React.FC<CondominioModalProps> = ({ condominio, al
   const [nome, setNome] = useState(condominio?.nome || '');
   const [status, setStatus] = useState<StatusFunil>(condominio?.status || 'Cliente Fidelizado');
   const [cnpj, setCnpj] = useState(condominio?.cnpj || '');
-  const [unidades, setUnidades] = useState<number>(condominio?.unidades || 20);
+  const [unidades, setUnidades] = useState<number>(condominio?.unidades || 0);
   const [endereco, setEndereco] = useState(condominio?.endereco || '');
   const [sindico, setSindico] = useState(condominio?.sindicoResponsavel || '');
   const [email, setEmail] = useState(condominio?.emailCondominio || '');
   const [telefone, setTelefone] = useState(condominio?.numeroCondominio || '');
   const [importMessage, setImportMessage] = useState<string | null>(null);
 
-  const [livreCaixa, setLivreCaixa] = useState<number>(condominio?.livreCaixa || 10000);
-  const [fundoObras, setFundoObras] = useState<number>(condominio?.fundoObras || 5000);
-  const [fundoPintura, setFundoPintura] = useState<number>(condominio?.fundoPintura || 2000);
-  const [fundoReforma, setFundoReforma] = useState<number>(condominio?.fundoReforma || 1000);
-  const [gastoMedio, setGastoMedio] = useState<number>(condominio?.gastoMedioMensal || 8000);
-  const [rendimentoMedio, setRendimentoMedio] = useState<number>(condominio?.rendimentoMedioMensal || 9500);
+  const [livreCaixa, setLivreCaixa] = useState<number>(condominio?.livreCaixa || 0);
+  const [fundoObras, setFundoObras] = useState<number>(condominio?.fundoObras || 0);
+  const [fundoPintura, setFundoPintura] = useState<number>(condominio?.fundoPintura || 0);
+  const [fundoReforma, setFundoReforma] = useState<number>(condominio?.fundoReforma || 0);
+  const [gastoMedio, setGastoMedio] = useState<number>(condominio?.gastoMedioMensal || 0);
+  const [rendimentoMedio, setRendimentoMedio] = useState<number>(condominio?.rendimentoMedioMensal || 0);
 
   const [anotacoes, setAnotacoes] = useState<string>(condominio?.anotacoes || '');
   const [modalAnotacoesAberto, setModalAnotacoesAberto] = useState(false);
@@ -75,22 +75,7 @@ export const CondominioModal: React.FC<CondominioModalProps> = ({ condominio, al
     if (condominio?.historicoCaixa && condominio.historicoCaixa.length > 0) {
       return condominio.historicoCaixa.slice(0, 5);
     }
-    const dataRef = condominio?.dataUltimaAlteracaoCaixa || obterDataHoraAtual();
-    const lc = condominio?.livreCaixa !== undefined ? condominio.livreCaixa : 10000;
-    const fo = condominio?.fundoObras !== undefined ? condominio.fundoObras : 5000;
-    const fp = condominio?.fundoPintura !== undefined ? condominio.fundoPintura : 2000;
-    const fr = condominio?.fundoReforma !== undefined ? condominio.fundoReforma : 1000;
-    return [{
-      id: `HIST-INIT-${Date.now()}`,
-      dataHora: dataRef,
-      livreCaixa: lc,
-      fundoObras: fo,
-      fundoPintura: fp,
-      fundoReforma: fr,
-      totalReservas: lc + fo + fp + fr,
-      saudeScore: condominio?.saudeScore || 7,
-      observacao: 'Registro inicial do condomínio'
-    }];
+    return [];
   });
 
   const [templatesRelatorio, setTemplatesRelatorio] = useState<TemplateRelatorio | undefined>(
@@ -266,9 +251,9 @@ export const CondominioModal: React.FC<CondominioModalProps> = ({ condominio, al
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-6 text-xs text-slate-800">
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 overflow-y-auto space-y-6 text-xs text-slate-800 bg-[#e9efe7]">
           {allCondominios.length > 0 && (
-            <div className="bg-[#e8f0e6] p-3.5 rounded-xl border border-[#2d5a32]/30 space-y-2">
+            <div className="vos-flyer-offwhite p-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="font-bold text-[#1c3220] flex items-center gap-1.5 text-xs">
                   <Building className="w-4 h-4 text-[#2d5a32]" />
@@ -294,8 +279,9 @@ export const CondominioModal: React.FC<CondominioModalProps> = ({ condominio, al
             </div>
           )}
 
-          <div className="space-y-3">
-            <h4 className="font-bold text-[#1c3220] border-b pb-1 text-sm flex items-center gap-2">
+          {/* BLOCO 1 (FLYER BRANCO): Dados Cadastrais & Responsáveis */}
+          <div className="vos-flyer-white p-5 space-y-3">
+            <h4 className="font-bold text-[#1c3220] border-b border-slate-200 pb-2 text-sm flex items-center gap-2">
               <Building className="w-4 h-4 text-[#2d5a32]" />
               <span>1. Dados Cadastrais & Responsáveis</span>
             </h4>
@@ -429,39 +415,40 @@ export const CondominioModal: React.FC<CondominioModalProps> = ({ condominio, al
             </div>
           </div>
 
-          <div className="space-y-3">
-            <h4 className="font-bold text-[#1c3220] border-b pb-1 text-sm flex items-center gap-2">
-              <Landmark className="w-4 h-4 text-[#2d5a32]" />
+          {/* BLOCO 2 (FLYER VERDE VOS): Dados Bancários & Segurança */}
+          <div className="vos-flyer-green p-5 space-y-3">
+            <h4 className="font-bold text-white border-b border-white/15 pb-2 text-sm flex items-center gap-2">
+              <Landmark className="w-4 h-4 text-emerald-300" />
               <span>2. Dados Bancários & Segurança</span>
             </h4>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-50 p-3 rounded-xl border">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-[#122215]/70 p-3.5 rounded-xl border border-white/10">
               <div>
-                <label className="block font-bold mb-1">Instituição Bancária</label>
+                <label className="block font-bold mb-1 text-emerald-100">Instituição Bancária</label>
                 <input
                   type="text"
                   value={banco}
                   onChange={(e) => setBanco(e.target.value)}
-                  className="w-full p-2 border rounded-lg"
+                  className="w-full p-2 border border-white/20 rounded-lg bg-white text-slate-900 font-semibold"
                   placeholder="Ex: Itaú / Bradesco"
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">Agência e Conta</label>
+                <label className="block font-bold mb-1 text-emerald-100">Agência e Conta</label>
                 <input
                   type="text"
                   value={agenciaEConta}
                   onChange={(e) => setAgenciaEConta(e.target.value)}
-                  className="w-full p-2 border rounded-lg font-mono"
+                  className="w-full p-2 border border-white/20 rounded-lg font-mono bg-white text-slate-900 font-semibold"
                   placeholder="Ag 0000 / CC 00000-0"
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1 flex items-center justify-between">
+                <label className="block font-bold mb-1 text-emerald-100 flex items-center justify-between">
                   <span>Senha do Banco</span>
                   <button
                     type="button"
                     onClick={() => setMostrarSenha(!mostrarSenha)}
-                    className="text-[10px] text-emerald-700 hover:underline flex items-center gap-1"
+                    className="text-[10px] text-emerald-300 hover:underline flex items-center gap-1 cursor-pointer"
                   >
                     {mostrarSenha ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                     <span>{mostrarSenha ? 'Ocultar' : 'Ver'}</span>
@@ -471,14 +458,15 @@ export const CondominioModal: React.FC<CondominioModalProps> = ({ condominio, al
                   type={mostrarSenha ? 'text' : 'password'}
                   value={senhaBanco}
                   onChange={(e) => setSenhaBanco(e.target.value)}
-                  className="w-full p-2 border rounded-lg font-mono bg-white"
+                  className="w-full p-2 border border-white/20 rounded-lg font-mono bg-white text-slate-900"
                   placeholder="••••••••"
                 />
               </div>
             </div>
           </div>
 
-          <div className="space-y-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+          {/* BLOCO 3 (FLYER OFF-WHITE): Termômetro de Saúde Financeira */}
+          <div className="vos-flyer-offwhite p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
               <div className="flex items-center gap-2">
                 <Activity className="w-5 h-5 text-[#2d5a32]" />
@@ -788,34 +776,17 @@ export const CondominioModal: React.FC<CondominioModalProps> = ({ condominio, al
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-slate-200">
-            <div className="flex items-center gap-2 mb-4 text-slate-800 font-bold">
-              <Settings className="w-5 h-5 text-purple-600" />
-              <h3>Configurações Avançadas</h3>
-            </div>
-            <p className="text-sm text-slate-500 mb-4">
-              Configure regras de auto-preenchimento para geração de relatórios de rateio e emissão de boletos.
-            </p>
-            <button
-              type="button"
-              onClick={() => setIsTemplatesModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-purple-50 text-purple-700 hover:bg-purple-100 rounded-xl font-bold transition-colors border border-purple-200 w-full sm:w-auto"
-            >
-              <Settings className="w-4 h-4" /> Configurar Templates de Relatório
-            </button>
-          </div>
-
-          <div className="pt-4 border-t flex justify-end gap-3">
+          <div className="pt-4 border-t border-[#c9dac6] flex justify-end gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-slate-300 font-bold hover:bg-slate-100"
+              className="px-4 py-2 rounded-xl border border-slate-300 bg-white font-bold hover:bg-slate-100 cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="px-6 py-2 rounded-xl bg-[#2d5a32] hover:bg-[#1e3d22] text-white font-bold flex items-center gap-2 shadow-md"
+              className="px-6 py-2 rounded-xl bg-[#2d5a32] hover:bg-[#1e3d22] text-white font-bold flex items-center gap-2 shadow-md cursor-pointer"
             >
               <Save className="w-4 h-4" />
               <span>{condominio ? 'Salvar Alterações' : 'Cadastrar Condomínio'}</span>

@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { Condominio, TransacaoExtrato } from '../../types';
 import { formatarMoeda } from '../../utils/pricingEngine';
+import { subscribeToCollection, saveCollectionToFirestore } from '../../lib/firebase';
 
 export type ModeloEmpresa = 'MEI' | 'LTDA' | 'LTDA ME';
 
@@ -127,83 +128,8 @@ const PRESETS_EXTRAS = [
   }
 ];
 
-const INITIAL_NFES: NFeItem[] = [
-  {
-    id: 'nf-101',
-    numero: '2026/0048',
-    condominioNome: 'Condomínio Solar das Acácias',
-    cnpjTomador: '12.345.678/0001-90',
-    enderecoTomador: 'Av. das Acácias, 1000 - Centro, Curitiba - PR, 80000-000',
-    emailTomador: 'contato@solardasacacias.com.br',
-    modeloEmpresa: 'LTDA',
-    codigoTributacao: '17.02',
-    descricaoServico:
-      'Prestação de serviços de apoio administrativo (Plano Essencial), contemplando processamento de dados para emissão de boletos, organização de cadastros, controle de rotinas de expediente e organização documental para o Condomínio Solar das Acácias, ref. ao mês de Julho/2026.',
-    planoOuServicoPreset: 'Vos Essencial',
-    dataEmissao: '2026-07-05',
-    valorTotal: 4500.0,
-    aliquotaIss: 5,
-    valorIss: 225.0,
-    status: 'Emitida',
-    codigoVerificacao: 'VOS-9821-A'
-  },
-  {
-    id: 'nf-102',
-    numero: '2026/0049',
-    condominioNome: 'Residencial Batel Plaza',
-    cnpjTomador: '98.765.432/0001-10',
-    enderecoTomador: 'Rua Bispo Dom José, 2050 - Batel, Curitiba - PR, 80440-000',
-    emailTomador: 'sindico@batelplaza.com.br',
-    modeloEmpresa: 'LTDA ME',
-    codigoTributacao: '17.02',
-    descricaoServico:
-      'Prestação de serviços avançados de apoio administrativo (Plano 360), contemplando secretariado em reuniões, redação e encaminhamento de atas, organização de pautas, e apoio direto nas rotinas financeiras e documentais do Condomínio Residencial Batel Plaza, ref. ao mês de Julho/2026.',
-    planoOuServicoPreset: 'Vos 360',
-    dataEmissao: '2026-07-10',
-    valorTotal: 5800.0,
-    aliquotaIss: 5,
-    valorIss: 290.0,
-    status: 'Emitida',
-    codigoVerificacao: 'VOS-7712-B'
-  },
-  {
-    id: 'nf-103',
-    numero: '2026/0050',
-    condominioNome: 'Edifício Horizon Tower',
-    cnpjTomador: '45.112.890/0001-33',
-    enderecoTomador: 'Rua Marechal Deodoro, 500 - Centro, Curitiba - PR',
-    emailTomador: 'adm@horizontower.com.br',
-    modeloEmpresa: 'LTDA',
-    codigoTributacao: '17.02',
-    descricaoServico:
-      'Serviços extraordinários de apoio administrativo e compilação de dados referentes a Vistoria e Acompanhamento de Obras para o Condomínio Edifício Horizon Tower, ref. ao mês de Julho/2026.',
-    planoOuServicoPreset: 'Hora Técnica Engenharia / Visitas',
-    dataEmissao: '2026-07-15',
-    valorTotal: 3200.0,
-    aliquotaIss: 5,
-    valorIss: 160.0,
-    status: 'Pendente'
-  },
-  {
-    id: 'nf-104',
-    numero: '2026/0051',
-    condominioNome: 'Condomínio Vila Verde',
-    cnpjTomador: '33.444.555/0001-22',
-    enderecoTomador: 'Rua XV de Novembro, 1200 - Centro, Curitiba - PR',
-    emailTomador: 'financeiro@vilaverde.com.br',
-    modeloEmpresa: 'MEI',
-    codigoTributacao: '17.02',
-    descricaoServico:
-      'Prestação de serviços de infraestrutura administrativa (Plano Pulse), contemplando triagem de comunicados, controle e arquivamento de contratos, elaboração de relatórios de rotina e suporte administrativo contínuo ao Condomínio Condomínio Vila Verde, ref. ao mês de Julho/2026.',
-    planoOuServicoPreset: 'Vos Pulse',
-    dataEmissao: '2026-07-20',
-    valorTotal: 2900.0,
-    aliquotaIss: 5,
-    valorIss: 145.0,
-    status: 'Emitida',
-    codigoVerificacao: 'VOS-3301-C'
-  }
-];
+const IDS_NFES_FICTICIAS = ['nf-101', 'nf-102', 'nf-103', 'nf-104'];
+const INITIAL_NFES: NFeItem[] = [];
 
 interface NFeSectionProps {
   condominios?: Condominio[];
@@ -214,11 +140,17 @@ export const NFeSection: React.FC<NFeSectionProps> = ({
   condominios = [],
   transacoes = []
 }) => {
-  // State for NFes list persisted in localStorage
+  // State for NFes list persisted in localStorage & Firestore
   const [nfes, setNfes] = useState<NFeItem[]>(() => {
     try {
       const saved = localStorage.getItem('vos_treasury_nfes');
-      return saved ? JSON.parse(saved) : INITIAL_NFES;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((n) => !IDS_NFES_FICTICIAS.includes(n.id));
+        }
+      }
+      return INITIAL_NFES;
     } catch {
       return INITIAL_NFES;
     }
@@ -252,9 +184,25 @@ export const NFeSection: React.FC<NFeSectionProps> = ({
   const [formStatus, setFormStatus] = useState<'Emitida' | 'Pendente' | 'Cancelada'>('Emitida');
   const [formExtratoVinculo, setFormExtratoVinculo] = useState<string>('');
 
-  // Save to localStorage
+  // Sync with Firestore & localStorage
   useEffect(() => {
-    localStorage.setItem('vos_treasury_nfes', JSON.stringify(nfes));
+    const unsub = subscribeToCollection<NFeItem>(
+      'nfesEmitidas',
+      (data) => {
+        if (Array.isArray(data)) {
+          setNfes(data.filter((n) => !IDS_NFES_FICTICIAS.includes(n.id)));
+        }
+      },
+      INITIAL_NFES
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('vos_treasury_nfes', JSON.stringify(nfes));
+      saveCollectionToFirestore('nfesEmitidas', nfes);
+    } catch {}
   }, [nfes]);
 
   // Format Helper for Presets

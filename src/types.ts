@@ -45,9 +45,12 @@ export interface MoradorCondominio {
   unidade: string;
   nomeMorador: string;
   email: string;
-  whatsapp: string;
+  whatsapp: string; // Telefone Celular (usado pelo Chatbot e Vagas via wa.me)
+  telefone?: string; // Telefone fixo
+  documento?: string; // CPF / CNPJ
   especificidade: 'Morador' | 'Proprietário' | 'Morador e Proprietário' | 'Inquilino';
   vagaGaragem: string;
+  isSindico?: boolean; // Aponta quem é o Síndico autorizado a logar no perfil Síndico
 }
 
 export interface Condominio {
@@ -343,10 +346,15 @@ export interface VagaDisponivel {
   dataFim: string;
   status: 'disponivel' | 'proposta_pendente' | 'ocupada';
   propostaAtual?: {
+    solicitanteId?: string;
     solicitanteNome: string;
     solicitanteUnidade: string;
     solicitanteWhatsapp: string;
     placaVeiculo: string;
     mensagemProposta: string;
+    dataInicioSolicitada?: string;
+    dataFimSolicitada?: string;
+    quantidadeDiarias?: number;
+    valorTotalProposto?: number;
   };
 }

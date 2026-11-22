@@ -13,6 +13,12 @@ import {
   X
 } from 'lucide-react';
 import { formatarMoeda } from '../../utils/pricingEngine';
+import {
+  subscribeToCollection,
+  saveDocumentToFirestore,
+  deleteDocumentFromFirestore,
+  clearFirestoreCollection
+} from '../../lib/firebase';
 
 export interface ItemComposicao {
   id: string;
@@ -21,28 +27,25 @@ export interface ItemComposicao {
   isImposto?: boolean;
 }
 
-const INITIAL_RENDIMENTOS: ItemComposicao[] = [
-  { id: 'r1', nome: 'Taxa de Administração Base (Condomínios)', valor: 35000 },
-  { id: 'r2', nome: 'Gestão de Serviços Extras e Obras', valor: 8500 },
-  { id: 'r3', nome: 'Honorários de Síndico Profissional VOS', valor: 6000 },
-  { id: 'r4', nome: 'Comissões de Parceiros / Fornecedores', valor: 2500 },
-];
+const IDS_RENDIMENTOS_FICTICIOS = ['r1', 'r2', 'r3', 'r4'];
+const IDS_GASTOS_FICTICIOS = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6'];
 
-const INITIAL_GASTOS: ItemComposicao[] = [
-  { id: 'g1', nome: 'Folha de Pagamento & Equipe Operacional', valor: 14500, isImposto: false },
-  { id: 'g2', nome: 'Licenças de Software, ERP & Telefonia', valor: 3200, isImposto: false },
-  { id: 'g3', nome: 'Imposto Simples Nacional (Tributos)', valor: 3800, isImposto: true },
-  { id: 'g4', nome: 'ISS e Taxas Municipais (Impostos)', valor: 1200, isImposto: true },
-  { id: 'g5', nome: 'Assessoria Contábil & Jurídica', valor: 2500, isImposto: false },
-  { id: 'g6', nome: 'Marketing & Comercial VOS', valor: 1800, isImposto: false },
-];
+const INITIAL_RENDIMENTOS: ItemComposicao[] = [];
+
+const INITIAL_GASTOS: ItemComposicao[] = [];
 
 export const SaudeAdministradoraSection: React.FC = () => {
   // Local state persisted in localStorage
   const [rendimentos, setRendimentos] = useState<ItemComposicao[]>(() => {
     try {
       const saved = localStorage.getItem('vos_saude_rendimentos');
-      return saved ? JSON.parse(saved) : INITIAL_RENDIMENTOS;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((r) => !IDS_RENDIMENTOS_FICTICIOS.includes(r.id));
+        }
+      }
+      return INITIAL_RENDIMENTOS;
     } catch {
       return INITIAL_RENDIMENTOS;
     }
@@ -51,7 +54,13 @@ export const SaudeAdministradoraSection: React.FC = () => {
   const [gastos, setGastos] = useState<ItemComposicao[]>(() => {
     try {
       const saved = localStorage.getItem('vos_saude_gastos');
-      return saved ? JSON.parse(saved) : INITIAL_GASTOS;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((g) => !IDS_GASTOS_FICTICIOS.includes(g.id));
+        }
+      }
+      return INITIAL_GASTOS;
     } catch {
       return INITIAL_GASTOS;
     }
@@ -59,6 +68,40 @@ export const SaudeAdministradoraSection: React.FC = () => {
 
   // Audit modal state
   const [showAuditModal, setShowAuditModal] = useState(false);
+
+  // Sync with Firestore
+  useEffect(() => {
+    // Limpa documentos fictícios antigos (r1..r4 e g1..g6) direto no Firestore para nunca mais retornarem
+    IDS_RENDIMENTOS_FICTICIOS.forEach((id) => deleteDocumentFromFirestore('saudeRendimentos', id).catch(() => {}));
+    IDS_GASTOS_FICTICIOS.forEach((id) => deleteDocumentFromFirestore('saudeGastos', id).catch(() => {}));
+
+    const unsubRend = subscribeToCollection<ItemComposicao>(
+      'saudeRendimentos',
+      (data) => {
+        if (Array.isArray(data)) {
+          const validos = data.filter((r) => !IDS_RENDIMENTOS_FICTICIOS.includes(r.id));
+          setRendimentos(validos);
+          localStorage.setItem('vos_saude_rendimentos', JSON.stringify(validos));
+        }
+      },
+      INITIAL_RENDIMENTOS
+    );
+    const unsubGast = subscribeToCollection<ItemComposicao>(
+      'saudeGastos',
+      (data) => {
+        if (Array.isArray(data)) {
+          const validos = data.filter((g) => !IDS_GASTOS_FICTICIOS.includes(g.id));
+          setGastos(validos);
+          localStorage.setItem('vos_saude_gastos', JSON.stringify(validos));
+        }
+      },
+      INITIAL_GASTOS
+    );
+    return () => {
+      unsubRend();
+      unsubGast();
+    };
+  }, []);
 
   // Save to localStorage whenever data changes
   useEffect(() => {
@@ -80,19 +123,28 @@ export const SaudeAdministradoraSection: React.FC = () => {
   const margemLucro = totalGanhos > 0 ? (lucroLiquido / totalGanhos) * 100 : 0;
   const roiProjetado = totalDespesas > 0 ? (lucroLiquido / totalDespesas) * 100 : 0;
 
-  // Reset handler
-  const handleReset = () => {
-    if (window.confirm('Deseja restaurar os dados originais da Saúde da Administradora?')) {
-      setRendimentos(INITIAL_RENDIMENTOS);
-      setGastos(INITIAL_GASTOS);
+  // Reset / Clear handler
+  const handleReset = async () => {
+    if (window.confirm('Deseja limpar todos os itens de Rendimentos e Gastos?')) {
+      setRendimentos([]);
+      setGastos([]);
+      localStorage.setItem('vos_saude_rendimentos', JSON.stringify([]));
+      localStorage.setItem('vos_saude_gastos', JSON.stringify([]));
+      await Promise.all([
+        clearFirestoreCollection('saudeRendimentos'),
+        clearFirestoreCollection('saudeGastos')
+      ]);
     }
   };
 
   // Inline updates for Rendimentos
   const updateRendimento = (id: string, field: 'nome' | 'valor', value: string | number) => {
-    setRendimentos((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, [field]: value } : r))
-    );
+    setRendimentos((prev) => {
+      const next = prev.map((r) => (r.id === id ? { ...r, [field]: value } : r));
+      const updated = next.find((r) => r.id === id);
+      if (updated) saveDocumentToFirestore('saudeRendimentos', updated);
+      return next;
+    });
   };
 
   // Add new empty row to Rendimentos
@@ -102,18 +154,23 @@ export const SaudeAdministradoraSection: React.FC = () => {
       nome: '',
       valor: 0
     };
-    setRendimentos([...rendimentos, newItem]);
+    setRendimentos((prev) => [...prev, newItem]);
+    saveDocumentToFirestore('saudeRendimentos', newItem);
   };
 
   const handleRemoveRendimento = (id: string) => {
     setRendimentos((prev) => prev.filter((r) => r.id !== id));
+    deleteDocumentFromFirestore('saudeRendimentos', id);
   };
 
   // Inline updates for Gastos
   const updateGasto = (id: string, field: 'nome' | 'valor' | 'isImposto', value: string | number | boolean) => {
-    setGastos((prev) =>
-      prev.map((g) => (g.id === id ? { ...g, [field]: value } : g))
-    );
+    setGastos((prev) => {
+      const next = prev.map((g) => (g.id === id ? { ...g, [field]: value } : g));
+      const updated = next.find((g) => g.id === id);
+      if (updated) saveDocumentToFirestore('saudeGastos', updated);
+      return next;
+    });
   };
 
   // Add new empty row to Gastos
@@ -124,11 +181,13 @@ export const SaudeAdministradoraSection: React.FC = () => {
       valor: 0,
       isImposto: false
     };
-    setGastos([...gastos, newItem]);
+    setGastos((prev) => [...prev, newItem]);
+    saveDocumentToFirestore('saudeGastos', newItem);
   };
 
   const handleRemoveGasto = (id: string) => {
     setGastos((prev) => prev.filter((g) => g.id !== id));
+    deleteDocumentFromFirestore('saudeGastos', id);
   };
 
   return (

@@ -18,7 +18,7 @@ import {
   ArrowUpDown
 } from 'lucide-react';
 import { Condominio } from '../../types';
-import { subscribeToCollection, saveCollectionToFirestore } from '../../lib/firebase';
+import { subscribeToCollection, saveCollectionToFirestore, uploadEvidenciaToStorage } from '../../lib/firebase';
 
 export interface LaudoComplianceDoc {
   id: string;
@@ -74,6 +74,7 @@ export const CompliancePanel: React.FC<CompliancePanelProps> = ({ condominios = 
   );
   const [arquivoNome, setArquivoNome] = useState('');
   const [arquivoPdfDataUrl, setArquivoPdfDataUrl] = useState('');
+  const [uploadingPdf, setUploadingPdf] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Estados dos Filtros diretamente nas Colunas da Tabela
@@ -133,7 +134,7 @@ export const CompliancePanel: React.FC<CompliancePanelProps> = ({ condominios = 
     }
   };
 
-  const handlePdfChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePdfChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -143,15 +144,13 @@ export const CompliancePanel: React.FC<CompliancePanelProps> = ({ condominios = 
     }
 
     setArquivoNome(file.name);
-
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const result = evt.target?.result;
-      if (typeof result === 'string') {
-        setArquivoPdfDataUrl(result);
-      }
-    };
-    reader.readAsDataURL(file);
+    setUploadingPdf(true);
+    try {
+      const url = await uploadEvidenciaToStorage(file, 'laudos_pdf');
+      setArquivoPdfDataUrl(url);
+    } finally {
+      setUploadingPdf(false);
+    }
   };
 
   const handleAdicionarLaudo = (e: React.FormEvent) => {
@@ -264,7 +263,7 @@ export const CompliancePanel: React.FC<CompliancePanelProps> = ({ condominios = 
           </div>
           <div>
             <h3 className="font-extrabold text-base text-white">
-              Compliance e Laudos Técnicos
+              LAUDOS, PDF e docs salvos
             </h3>
             <p className="text-xs text-emerald-100/80">
               Consulte a planilha com filtros diretos por coluna ou alterne para a aba de preenchimento de novos laudos em PDF.

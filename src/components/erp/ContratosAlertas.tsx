@@ -12,7 +12,10 @@ import {
   CheckCircle2,
   Building2,
   Sparkles,
-  X
+  X,
+  StickyNote,
+  ArrowLeft,
+  Edit3
 } from 'lucide-react';
 import { formatarMoeda } from '../../utils/pricingEngine';
 import { subscribeToCollection, saveCollectionToFirestore } from '../../lib/firebase';
@@ -38,6 +41,25 @@ export interface EventoAgendaNotificacao {
   concluido?: boolean;
 }
 
+export interface AnotacaoComercial {
+  id: string;
+  titulo: string;
+  texto: string;
+  condominioNome?: string;
+  criadoEm: string;
+}
+
+interface PaginaDetalheItem {
+  id: string;
+  rawId: string;
+  origem: 'contrato' | 'agenda' | 'anotacao';
+  appTitle: string;
+  titulo: string;
+  subtitulo: string;
+  textoCompleto: string;
+  tempoLabel: string;
+}
+
 interface ContratosAlertasProps {
   condominios?: Condominio[];
 }
@@ -59,23 +81,10 @@ const NOMES_MESES = [
 
 const DIAS_SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
+const IDS_AGENDA_FICTICIOS = ['ag-101'];
+
 const getInitialAgenda = (): EventoAgendaNotificacao[] => {
-  const hoje = new Date();
-  const y = hoje.getFullYear();
-  const m = String(hoje.getMonth() + 1).padStart(2, '0');
-  const d = String(Math.min(28, hoje.getDate() + 2)).padStart(2, '0');
-  return [
-    {
-      id: 'ag-101',
-      titulo: 'Renovação de Contrato & Reajuste Anual',
-      descricao: 'Apresentar relatório de gestão e cláusula de renovação junto ao Conselho Fiscal.',
-      condominioNome: 'Residencial Cabral Cruz',
-      data: `${y}-${m}-${d}`,
-      horario: '19:00',
-      tipo: 'Contrato',
-      concluido: false
-    }
-  ];
+  return [];
 };
 
 export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios = [] }) => {
@@ -110,7 +119,9 @@ export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios 
       const saved = localStorage.getItem('vos_eventos_agenda_contratos');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) {
+          return parsed.filter((ev) => !IDS_AGENDA_FICTICIOS.includes(ev.id));
+        }
       }
       return getInitialAgenda();
     } catch {
@@ -122,7 +133,9 @@ export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios 
     const unsub = subscribeToCollection<EventoAgendaNotificacao>(
       'eventosAgendaContratos',
       (data) => {
-        if (data && data.length > 0) setEventosAgenda(data);
+        if (Array.isArray(data)) {
+          setEventosAgenda(data.filter((ev) => !IDS_AGENDA_FICTICIOS.includes(ev.id)));
+        }
       },
       getInitialAgenda()
     );
@@ -135,6 +148,48 @@ export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios 
       saveCollectionToFirestore('eventosAgendaContratos', eventosAgenda);
     } catch {}
   }, [eventosAgenda]);
+
+  // Anotações Comerciais (persistidas no localStorage e Firestore)
+  const [anotacoes, setAnotacoes] = useState<AnotacaoComercial[]>(() => {
+    try {
+      const saved = localStorage.getItem('vos_anotacoes_crm');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    const unsub = subscribeToCollection<AnotacaoComercial>(
+      'anotacoesCrm',
+      (data) => {
+        if (data && data.length > 0) setAnotacoes(data);
+      },
+      []
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('vos_anotacoes_crm', JSON.stringify(anotacoes));
+      saveCollectionToFirestore('anotacoesCrm', anotacoes);
+    } catch {}
+  }, [anotacoes]);
+
+  // Modal de Criar/Editar Anotação
+  const [modalNovaAnotacao, setModalNovaAnotacao] = useState(false);
+  const [editandoAnotacaoId, setEditandoAnotacaoId] = useState<string | null>(null);
+  const [tituloAnotacao, setTituloAnotacao] = useState('');
+  const [textoAnotacao, setTextoAnotacao] = useState('');
+  const [condominioAnotacao, setCondominioAnotacao] = useState('');
+
+  // Nova Página de Leitura Completa (Notificação ou Anotação)
+  const [paginaDetalhe, setPaginaDetalhe] = useState<PaginaDetalheItem | null>(null);
 
   // Modal/Formulário para novo Contrato ou Evento na Agenda
   const [modalNovoContrato, setModalNovoContrato] = useState(false);
@@ -218,6 +273,80 @@ export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios 
     );
   };
 
+  const abrirModalNovaAnotacao = () => {
+    setEditandoAnotacaoId(null);
+    setTituloAnotacao('');
+    setTextoAnotacao('');
+    setCondominioAnotacao('');
+    setModalNovaAnotacao(true);
+  };
+
+  const abrirModalEditarAnotacao = (anot: AnotacaoComercial) => {
+    setEditandoAnotacaoId(anot.id);
+    setTituloAnotacao(anot.titulo);
+    setTextoAnotacao(anot.texto);
+    setCondominioAnotacao(anot.condominioNome || '');
+    setModalNovaAnotacao(true);
+  };
+
+  const handleSalvarAnotacao = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tituloAnotacao.trim() || !textoAnotacao.trim()) return;
+
+    const dataFormatada = new Date().toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+
+    if (editandoAnotacaoId) {
+      setAnotacoes((prev) =>
+        prev.map((a) =>
+          a.id === editandoAnotacaoId
+            ? {
+                ...a,
+                titulo: tituloAnotacao.trim(),
+                texto: textoAnotacao.trim(),
+                condominioNome: condominioAnotacao.trim() || undefined
+              }
+            : a
+        )
+      );
+      if (paginaDetalhe && paginaDetalhe.rawId === editandoAnotacaoId) {
+        setPaginaDetalhe({
+          ...paginaDetalhe,
+          titulo: tituloAnotacao.trim(),
+          subtitulo: condominioAnotacao.trim() || 'Anotação Comercial',
+          textoCompleto: textoAnotacao.trim()
+        });
+      }
+    } else {
+      const nova: AnotacaoComercial = {
+        id: `ANOT-${Date.now().toString().slice(-5)}`,
+        titulo: tituloAnotacao.trim(),
+        texto: textoAnotacao.trim(),
+        condominioNome: condominioAnotacao.trim() || undefined,
+        criadoEm: dataFormatada
+      };
+      setAnotacoes((prev) => [nova, ...prev]);
+    }
+
+    setModalNovaAnotacao(false);
+    setEditandoAnotacaoId(null);
+    setTituloAnotacao('');
+    setTextoAnotacao('');
+    setCondominioAnotacao('');
+  };
+
+  const handleRemoverAnotacao = (id: string) => {
+    setAnotacoes((prev) => prev.filter((a) => a.id !== id));
+    if (paginaDetalhe?.rawId === id) {
+      setPaginaDetalhe(null);
+    }
+  };
+
   // Unificar Notificações para a Barra Estilo iPhone (iOS Notification Center)
   const notificacoesIphone = useMemo(() => {
     const itemsContratos = contratos.map((c) => {
@@ -284,8 +413,22 @@ export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios 
       };
     });
 
-    return [...itemsAgenda, ...itemsContratos];
-  }, [contratos, eventosAgenda, condominios]);
+    const itemsAnotacoes = anotacoes.map((a) => ({
+      id: `notif-anot-${a.id}`,
+      rawId: a.id,
+      origem: 'anotacao' as const,
+      appTitle: 'VOS ANOTAÇÃO',
+      tempoLabel: a.criadoEm,
+      titulo: a.titulo,
+      subtitulo: a.condominioNome ? `Condomínio: ${a.condominioNome}` : 'Anotação Comercial',
+      detalhe: a.texto,
+      urgente: false,
+      concluido: false,
+      corIcone: 'bg-amber-500 text-slate-950'
+    }));
+
+    return [...itemsAnotacoes, ...itemsAgenda, ...itemsContratos];
+  }, [contratos, eventosAgenda, anotacoes, condominios]);
 
   // Geração da grade do calendário
   const diasDoMes = useMemo(() => {
@@ -306,7 +449,7 @@ export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios 
   };
 
   return (
-    <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs mt-6 space-y-5">
+    <div className="vos-flyer-white p-6 space-y-5">
       {/* CABEÇALHO E SELETOR DE ABAS (BARRA IPHONE VS AGENDA NO CALENDÁRIO) */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
         <div className="flex items-center gap-3">
@@ -339,7 +482,7 @@ export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios 
               }`}
             >
               <Bell className="w-3.5 h-3.5" />
-              <span>Barra de Notificações (Estilo iPhone)</span>
+              <span>Barra de Notificação</span>
             </button>
             <button
               type="button"
@@ -367,125 +510,252 @@ export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios 
       </div>
 
       {/* ========================================================================= */}
-      {/* ABA 1: BARRA DE NOTIFICAÇÕES ESTILO IPHONE (iOS NOTIFICATION CENTER)      */}
+      {/* ABA 1: BARRA DE NOTIFICAÇÕES ESTILO IPHONE + PAINEL DE ANOTAÇÕES          */}
       {/* ========================================================================= */}
       {abaInterna === 'notificacoes_iphone' && (
-        <div className="bg-gradient-to-b from-[#132417] via-[#1c3220] to-[#0f1d12] rounded-3xl p-5 sm:p-6 text-white shadow-xl border border-emerald-800/60 space-y-4">
-          {/* Topo estilo Lock Screen / Dynamic Island do iPhone */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
-            <div className="flex items-center gap-2.5">
-              <div className="bg-black/60 border border-white/15 px-3.5 py-1 rounded-full flex items-center gap-2 shadow-inner">
-                <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-                <span className="text-[11px] font-bold tracking-wide text-emerald-100">
-                  Central de Notificações VOS
-                </span>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          {/* COLUNA ESQUERDA (7 cols): CENTRAL DE NOTIFICAÇÕES VOS (ATÉ 3 VISÍVEIS + SCROLL) */}
+          <div className="lg:col-span-7 bg-gradient-to-b from-[#132417] via-[#1c3220] to-[#0f1d12] rounded-3xl p-5 sm:p-6 text-white shadow-xl border border-emerald-800/60 flex flex-col space-y-4">
+            {/* Topo estilo Lock Screen / Dynamic Island do iPhone */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-white/10">
+              <div className="flex items-center gap-2.5">
+                <div className="bg-black/60 border border-white/15 px-3.5 py-1 rounded-full flex items-center gap-2 shadow-inner">
+                  <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+                  <span className="text-[11px] font-bold tracking-wide text-emerald-100">
+                    Central de Notificações VOS
+                  </span>
+                </div>
               </div>
-              <span className="text-xs text-emerald-200/80 hidden sm:inline">
-                Toque para gerenciar ou agendar lembretes
-              </span>
-            </div>
 
-            <button
-              type="button"
-              onClick={() => setAbaInterna('agenda_calendario')}
-              className="text-[11px] bg-white/10 hover:bg-white/20 text-white backdrop-blur-md px-3 py-1.5 rounded-full font-semibold flex items-center gap-1.5 transition cursor-pointer self-start sm:self-auto"
-            >
-              <CalendarIcon className="w-3.5 h-3.5 text-amber-300" />
-              <span>+ Agendar Nova Notificação no Calendário</span>
-            </button>
-          </div>
-
-          {/* Lista de Banners translúcidos estilo iOS */}
-          {notificacoesIphone.length === 0 ? (
-            <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-3xl p-8 text-center text-xs text-emerald-100/80">
-              Nenhuma notificação ativa no momento. Clique em <strong>"Agenda no Calendário"</strong> ou <strong>"Novo Contrato"</strong> para criar alertas.
-            </div>
-          ) : (
-            <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
-              {notificacoesIphone.map((item) => (
-                <div
-                  key={item.id}
-                  className={`group relative rounded-3xl p-4 backdrop-blur-xl transition-all duration-200 border shadow-lg hover:scale-[1.005] ${
-                    item.urgente
-                      ? 'bg-white/95 text-slate-900 border-amber-300/90'
-                      : 'bg-white/90 text-slate-900 border-white/40'
-                  }`}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAbaInterna('agenda_calendario')}
+                  className="text-[11px] bg-white/10 hover:bg-white/20 text-white backdrop-blur-md px-3 py-1.5 rounded-full font-semibold flex items-center gap-1.5 transition cursor-pointer"
                 >
-                  {/* Linha Superior Estilo iOS: Ícone do App + Nome do App + Horário/Prazo */}
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <div className="flex items-center gap-2">
-                      <div className={`w-6 h-6 rounded-lg flex items-center justify-center shadow-xs ${item.corIcone}`}>
-                        {item.origem === 'contrato' ? (
-                          <FileText className="w-3.5 h-3.5" />
-                        ) : (
-                          <Bell className="w-3.5 h-3.5" />
+                  <CalendarIcon className="w-3.5 h-3.5 text-amber-300" />
+                  <span>+ Agendar no Calendário</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={abrirModalNovaAnotacao}
+                  className="text-[11px] bg-amber-500 hover:bg-amber-400 text-slate-950 px-3 py-1.5 rounded-full font-bold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+                >
+                  <StickyNote className="w-3.5 h-3.5" />
+                  <span>+ Criar Anotação</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Lista de Banners translúcidos estilo iOS (até 3 visíveis, a partir da 4ª usa scroll) */}
+            {notificacoesIphone.length === 0 ? (
+              <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-3xl p-8 text-center text-xs text-emerald-100/80">
+                Nenhuma notificação ativa no momento. Clique em <strong>"Agendar no Calendário"</strong>, <strong>"Criar Anotação"</strong> ou <strong>"Novo Contrato"</strong> para criar alertas.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[345px] overflow-y-auto pr-1">
+                {notificacoesIphone.map((item) => (
+                  <div
+                    key={item.id}
+                    onClick={() =>
+                      setPaginaDetalhe({
+                        id: item.id,
+                        rawId: item.rawId,
+                        origem: item.origem,
+                        appTitle: item.appTitle,
+                        titulo: item.titulo,
+                        subtitulo: item.subtitulo,
+                        textoCompleto: item.detalhe,
+                        tempoLabel: item.tempoLabel
+                      })
+                    }
+                    className={`group relative rounded-2xl p-3.5 backdrop-blur-xl transition-all duration-200 border shadow-lg hover:scale-[1.005] cursor-pointer ${
+                      item.urgente
+                        ? 'bg-white/95 text-slate-900 border-amber-300/90'
+                        : 'bg-white/90 text-slate-900 border-white/40 hover:bg-white'
+                    }`}
+                  >
+                    {/* Linha Superior Estilo iOS: Ícone do App + Nome do App + Horário/Prazo */}
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className={`w-6 h-6 rounded-lg flex items-center justify-center shadow-xs shrink-0 ${item.corIcone}`}>
+                          {item.origem === 'contrato' ? (
+                            <FileText className="w-3.5 h-3.5" />
+                          ) : item.origem === 'anotacao' ? (
+                            <StickyNote className="w-3.5 h-3.5" />
+                          ) : (
+                            <Bell className="w-3.5 h-3.5" />
+                          )}
+                        </div>
+                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 truncate">
+                          {item.appTitle}
+                        </span>
+                        {item.urgente && (
+                          <span className="text-[9px] bg-amber-400/30 text-amber-900 border border-amber-400 px-2 py-0.5 rounded-full font-bold shrink-0">
+                            Prioridade
+                          </span>
                         )}
                       </div>
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                        {item.appTitle}
-                      </span>
-                      {item.urgente && (
-                        <span className="text-[9px] bg-amber-400/30 text-amber-900 border border-amber-400 px-2 py-0.5 rounded-full font-bold">
-                          Prioridade
+
+                      <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        <span
+                          className={`text-[10px] font-semibold ${
+                            item.urgente ? 'text-rose-600 font-bold' : 'text-slate-500'
+                          }`}
+                        >
+                          {item.tempoLabel}
                         </span>
-                      )}
-                    </div>
 
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`text-[11px] font-semibold ${
-                          item.urgente ? 'text-rose-600 font-bold' : 'text-slate-500'
-                        }`}
-                      >
-                        {item.tempoLabel}
-                      </span>
+                        {item.origem === 'agenda' && (
+                          <button
+                            type="button"
+                            onClick={() => toggleConcluirEvento(item.rawId)}
+                            className={`p-1 rounded-full transition cursor-pointer ${
+                              item.concluido
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-slate-100 hover:bg-emerald-100 text-slate-500 hover:text-emerald-700'
+                            }`}
+                            title="Marcar lembrete como concluído"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
 
-                      {item.origem === 'agenda' && (
                         <button
                           type="button"
-                          onClick={() => toggleConcluirEvento(item.rawId)}
-                          className={`p-1 rounded-full transition cursor-pointer ${
-                            item.concluido
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : 'bg-slate-100 hover:bg-emerald-100 text-slate-500 hover:text-emerald-700'
-                          }`}
-                          title="Marcar lembrete como concluído"
+                          onClick={() =>
+                            item.origem === 'contrato'
+                              ? handleRemoverContrato(item.rawId)
+                              : item.origem === 'anotacao'
+                              ? handleRemoverAnotacao(item.rawId)
+                              : handleRemoverEvento(item.rawId)
+                          }
+                          className="p-1 rounded-full bg-slate-100 hover:bg-rose-100 text-slate-400 hover:text-rose-600 transition cursor-pointer"
+                          title="Dispensar notificação"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <X className="w-3.5 h-3.5" />
                         </button>
-                      )}
+                      </div>
+                    </div>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          item.origem === 'contrato'
-                            ? handleRemoverContrato(item.rawId)
-                            : handleRemoverEvento(item.rawId)
-                        }
-                        className="p-1 rounded-full bg-slate-100 hover:bg-rose-100 text-slate-400 hover:text-rose-600 transition cursor-pointer"
-                        title="Dispensar notificação"
+                    {/* Corpo da Notificação iPhone */}
+                    <div className="pl-8 space-y-0.5">
+                      <h4
+                        className={`text-xs font-bold text-slate-900 leading-snug truncate ${
+                          item.concluido ? 'line-through opacity-60' : ''
+                        }`}
                       >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                        {item.titulo}
+                      </h4>
+                      <p className="text-[11px] font-semibold text-[#2d5a32] truncate">{item.subtitulo}</p>
+                      <p className="text-[11px] text-slate-600 leading-snug line-clamp-2">{item.detalhe}</p>
                     </div>
                   </div>
+                ))}
+              </div>
+            )}
+          </div>
 
-                  {/* Corpo da Notificação iPhone */}
-                  <div className="pl-8 space-y-0.5">
-                    <h4
-                      className={`text-sm font-bold text-slate-900 leading-snug ${
-                        item.concluido ? 'line-through opacity-60' : ''
-                      }`}
-                    >
-                      {item.titulo}
-                    </h4>
-                    <p className="text-xs font-semibold text-[#2d5a32]">{item.subtitulo}</p>
-                    <p className="text-xs text-slate-600 leading-relaxed pt-0.5">{item.detalhe}</p>
-                  </div>
+          {/* COLUNA DIREITA (5 cols): VER ANOTAÇÕES (TÍTULO + PRÉVIA + CLIQUE P/ NOVA PÁGINA) */}
+          <div className="lg:col-span-5 bg-[#f4f7f3] rounded-3xl p-5 border border-[#d3e2d1] shadow-xs flex flex-col space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200">
+              <div className="flex items-center gap-2">
+                <div className="bg-amber-500 p-2 rounded-xl text-slate-950 shadow-xs">
+                  <StickyNote className="w-4 h-4" />
                 </div>
-              ))}
+                <div>
+                  <h4 className="text-sm font-bold text-[#1c3220] flex items-center gap-2">
+                    <span>Ver Anotações</span>
+                    <span className="text-[10px] bg-[#2d5a32] text-white px-2 py-0.5 rounded-full font-bold">
+                      {anotacoes.length}
+                    </span>
+                  </h4>
+                  <p className="text-[11px] text-slate-500">Clique em uma anotação para abrir o texto completo</p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={abrirModalNovaAnotacao}
+                className="p-2 bg-[#2d5a32] hover:bg-[#1f4223] text-white rounded-xl transition cursor-pointer shadow-xs"
+                title="Criar nova anotação"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
             </div>
-          )}
+
+            {anotacoes.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center p-6 bg-white rounded-2xl border border-dashed border-slate-300 space-y-2.5">
+                <StickyNote className="w-8 h-8 text-amber-500/70" />
+                <p className="text-xs font-semibold text-slate-700">Nenhuma anotação criada ainda</p>
+                <p className="text-[11px] text-slate-500">
+                  Registre observações comerciais, atas rápidas ou lembretes de clientes.
+                </p>
+                <button
+                  type="button"
+                  onClick={abrirModalNovaAnotacao}
+                  className="mt-1 px-3.5 py-2 bg-[#2d5a32] hover:bg-[#1f4223] text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Criar Primeira Anotação</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[345px] overflow-y-auto pr-1">
+                {anotacoes.map((anot) => (
+                  <div
+                    key={anot.id}
+                    onClick={() =>
+                      setPaginaDetalhe({
+                        id: `anot-page-${anot.id}`,
+                        rawId: anot.id,
+                        origem: 'anotacao',
+                        appTitle: 'VOS ANOTAÇÃO',
+                        titulo: anot.titulo,
+                        subtitulo: anot.condominioNome ? `Condomínio: ${anot.condominioNome}` : 'Anotação Comercial',
+                        textoCompleto: anot.texto,
+                        tempoLabel: anot.criadoEm
+                      })
+                    }
+                    className="group bg-white hover:bg-amber-50/60 p-3.5 rounded-2xl border border-slate-200 hover:border-amber-400 shadow-2xs transition-all cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <h5 className="text-xs font-bold text-[#1c3220] group-hover:text-[#2d5a32] leading-snug line-clamp-1">
+                        {anot.titulo}
+                      </h5>
+                      <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => abrirModalEditarAnotacao(anot)}
+                          className="p-1 text-slate-400 hover:text-[#2d5a32] rounded-lg transition cursor-pointer"
+                          title="Editar anotação"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoverAnotacao(anot.id)}
+                          className="p-1 text-slate-400 hover:text-rose-600 rounded-lg transition cursor-pointer"
+                          title="Excluir anotação"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-2">
+                      {anot.texto}
+                    </p>
+                    <div className="flex items-center justify-between pt-1 text-[10px] text-slate-400 font-medium">
+                      <span className="truncate">{anot.condominioNome || 'Geral VOS'}</span>
+                      <span className="shrink-0 text-[#2d5a32] font-bold group-hover:underline">
+                        Abrir completo →
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -747,6 +1017,177 @@ export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios 
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* MODAL PARA CRIAR / EDITAR ANOTAÇÃO */}
+      {modalNovaAnotacao && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <form
+            onSubmit={handleSalvarAnotacao}
+            className="bg-white rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-2xl border border-slate-200"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="p-2 bg-amber-100 text-amber-800 rounded-xl">
+                  <StickyNote className="w-4 h-4" />
+                </div>
+                <h4 className="font-bold text-sm text-[#1c3220]">
+                  {editandoAnotacaoId ? 'Editar Anotação' : 'Criar Nova Anotação'}
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalNovaAnotacao(false)}
+                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">Título da Anotação *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: Reunião de alinhamento com síndico..."
+                  value={tituloAnotacao}
+                  onChange={(e) => setTituloAnotacao(e.target.value)}
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 font-semibold text-slate-900 focus:ring-2 focus:ring-[#2d5a32] outline-hidden"
+                />
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">Condomínio (Opcional)</label>
+                <select
+                  value={condominioAnotacao}
+                  onChange={(e) => setCondominioAnotacao(e.target.value)}
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 font-medium text-slate-800 bg-white focus:ring-2 focus:ring-[#2d5a32] outline-hidden"
+                >
+                  <option value="">Geral / Sem condomínio específico</option>
+                  {condominios.map((c) => (
+                    <option key={c.id} value={c.nome}>
+                      [{c.id}] {c.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">Texto Completo *</label>
+                <textarea
+                  required
+                  rows={6}
+                  placeholder="Escreva todos os detalhes da anotação aqui..."
+                  value={textoAnotacao}
+                  onChange={(e) => setTextoAnotacao(e.target.value)}
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-slate-800 leading-relaxed focus:ring-2 focus:ring-[#2d5a32] outline-hidden resize-y"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setModalNovaAnotacao(false)}
+                className="px-4 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 bg-[#2d5a32] hover:bg-[#1f4223] text-white rounded-xl text-xs font-bold cursor-pointer shadow-xs"
+              >
+                {editandoAnotacaoId ? 'Salvar Alterações' : 'Salvar Anotação'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* NOVA PÁGINA DE VISUALIZAÇÃO COMPLETA (NOTIFICAÇÃO OU ANOTAÇÃO) */}
+      {paginaDetalhe && (
+        <div className="fixed inset-0 z-50 bg-[#f8faf6] overflow-y-auto flex flex-col">
+          {/* Barra Superior da Nova Página */}
+          <div className="bg-[#1c3220] text-white border-b border-[#2d5a32] sticky top-0 z-10 shadow-md">
+            <div className="max-w-4xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setPaginaDetalhe(null)}
+                className="px-3.5 py-2 bg-[#142618] hover:bg-[#244528] text-emerald-100 border border-emerald-700/60 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Voltar para Vendas e Anotações</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                {paginaDetalhe.origem === 'anotacao' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const anot = anotacoes.find((a) => a.id === paginaDetalhe.rawId);
+                        if (anot) abrirModalEditarAnotacao(anot);
+                      }}
+                      className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Editar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoverAnotacao(paginaDetalhe.rawId)}
+                      className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Excluir</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Conteúdo Principal da Nova Página */}
+          <div className="max-w-4xl w-full mx-auto px-4 sm:px-6 py-8 flex-1">
+            <article className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-10 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-5">
+                <div className="flex items-center gap-2.5">
+                  <span className="p-2.5 rounded-2xl bg-[#1c3220] text-amber-300 shadow-xs">
+                    {paginaDetalhe.origem === 'anotacao' ? (
+                      <StickyNote className="w-5 h-5" />
+                    ) : paginaDetalhe.origem === 'contrato' ? (
+                      <FileText className="w-5 h-5" />
+                    ) : (
+                      <Bell className="w-5 h-5" />
+                    )}
+                  </span>
+                  <div>
+                    <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#2d5a32] block">
+                      {paginaDetalhe.appTitle}
+                    </span>
+                    <span className="text-xs text-slate-500 font-medium">{paginaDetalhe.subtitulo}</span>
+                  </div>
+                </div>
+
+                <span className="text-xs font-semibold text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-[#2d5a32]" />
+                  <span>{paginaDetalhe.tempoLabel}</span>
+                </span>
+              </div>
+
+              <div className="space-y-4">
+                <h1 className="text-2xl sm:text-3xl font-black text-[#1c3220] leading-tight">
+                  {paginaDetalhe.titulo}
+                </h1>
+
+                <div className="bg-[#f8faf6] border border-slate-200/80 rounded-2xl p-6 text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
+                  {paginaDetalhe.textoCompleto}
+                </div>
+              </div>
+            </article>
+          </div>
         </div>
       )}
     </div>

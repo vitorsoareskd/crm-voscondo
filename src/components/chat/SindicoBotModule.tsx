@@ -1,6 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { ChamadoBot, Condominio, SindicoBotConfig, UserProfile } from '../../types';
-import { subscribeToCollection, saveCollectionToFirestore } from '../../lib/firebase';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { ChamadoBot, Condominio, MoradorCondominio, SindicoBotConfig, UserProfile } from '../../types';
+import {
+  subscribeToCollection,
+  saveDocumentToFirestore,
+  deleteDocumentFromFirestore,
+  uploadEvidenciaToStorage
+} from '../../lib/firebase';
 import {
   Bot,
   Send,
@@ -39,15 +44,17 @@ const DEFAULT_CONFIG: SindicoBotConfig = {
   id: 'cfg-bot-01',
   condominioId: 'COND-101',
   condominioNome: 'Residencial Cabral Cruz',
-  whatsappSindicoBot: '5541999999999',
+  whatsappSindicoBot: '5541998508290',
   nomeAssistente: 'Bot da Sindicância VOS',
   apiStatus: 'conectado',
   autoDisparoWpp: true
 };
 
 export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios = [] }) => {
+  const isSindicoOrAdm = currentUser.role === 'vos_adm' || currentUser.role === 'sindico';
+
   // =========================================================================
-  // 1. ESTADO DOS CHAMADOS (1- FEEDBACK, 2- RECLAMAÇÃO, 3- FALAR COM SÍNDICO)
+  // 1. ESTADO DOS CHAMADOS (SINCRONIZADO DOCUMENTO A DOCUMENTO NO FIRESTORE)
   // =========================================================================
   const [chamados, setChamados] = useState<ChamadoBot[]>(() => {
     try {
@@ -70,12 +77,11 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
   useEffect(() => {
     try {
       localStorage.setItem('vos_chamados_bot', JSON.stringify(chamados));
-      saveCollectionToFirestore('chamadosBot', chamados);
     } catch {}
   }, [chamados]);
 
   // =========================================================================
-  // 2. CONFIGURAÇÃO DA API WHATSAPP DO SÍNDICO (FORMATO CUSTO R$ 0,00 / WA.ME)
+  // 2. CONFIGURAÇÃO DA API WHATSAPP DO SÍNDICO (SINCRONIZADA NO FIRESTORE)
   // =========================================================================
   const [botConfig, setBotConfig] = useState<SindicoBotConfig>(() => {
     try {
@@ -83,24 +89,49 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
       if (saved) {
         return JSON.parse(saved);
       }
+      const condoPadrao = condominios[0];
       return {
         ...DEFAULT_CONFIG,
-        condominioNome: currentUser.condominioNome || 'Residencial Cabral Cruz',
-        whatsappSindicoBot: currentUser.whatsapp || '5541999999999'
+        condominioId: currentUser.condominioId || condoPadrao?.id || 'COND-101',
+        condominioNome: currentUser.condominioNome || condoPadrao?.nome || 'Residencial Cabral Cruz',
+        whatsappSindicoBot:
+          (condoPadrao?.numeroCondominio || currentUser.whatsapp || '5541998508290').replace(/\D/g, '') ||
+          '5541998508290'
       };
     } catch {
       return DEFAULT_CONFIG;
     }
   });
 
+  useEffect(() => {
+    const unsub = subscribeToCollection<SindicoBotConfig>(
+      'sindicoBotConfig',
+      (list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          const cfg = list.find((c) => c.id === 'cfg-bot-01') || list[0];
+          if (cfg) {
+            setBotConfig(cfg);
+            try {
+              localStorage.setItem('vos_sindico_bot_config', JSON.stringify(cfg));
+            } catch {}
+          }
+        }
+      },
+      []
+    );
+    return () => unsub();
+  }, []);
+
   const [configSavedNotice, setConfigSavedNotice] = useState(false);
   const [copiedLinkNotice, setCopiedLinkNotice] = useState<string | null>(null);
+  const [uploadingEvidencia, setUploadingEvidencia] = useState(false);
 
-  const handleSaveApiConfig = (e: React.FormEvent) => {
+  const handleSaveApiConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      localStorage.setItem('vos_sindico_bot_config', JSON.stringify(botConfig));
-      saveCollectionToFirestore('sindicoBotConfig', [botConfig]);
+      const cfgToSave: SindicoBotConfig = { ...botConfig, id: botConfig.id || 'cfg-bot-01' };
+      localStorage.setItem('vos_sindico_bot_config', JSON.stringify(cfgToSave));
+      await saveDocumentToFirestore('sindicoBotConfig', cfgToSave);
       setConfigSavedNotice(true);
       setTimeout(() => setConfigSavedNotice(false), 3500);
     } catch {}
@@ -148,18 +179,92 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
   const [moradorAcusadoNome, setMoradorAcusadoNome] = useState('');
   const [moradorAcusadoWhatsapp, setMoradorAcusadoWhatsapp] = useState('');
 
-  // Todos os moradores importados da planilha Excel dos condomínios
-  const todosMoradoresImportados = condominios.flatMap((c) => c.moradores || []);
+  // Todos os moradores importados da planilha Excel / Aba Configurações (com fallback de backup local)
+  const todosMoradoresImportados: MoradorCondominio[] = useMemo(() => {
+    const condoAtivo =
+      condominios.find((c) => c.id === botConfig.condominioId || c.nome === botConfig.condominioNome) ||
+      condominios[0];
+
+    if (condoAtivo && Array.isArray(condoAtivo.moradores) && condoAtivo.moradores.length > 0) {
+      return condoAtivo.moradores;
+    }
+
+    try {
+      const backupRaw = localStorage.getItem('vos_moradores_backup');
+      if (backupRaw) {
+        const backupMap: Record<string, MoradorCondominio[]> = JSON.parse(backupRaw);
+        if (condoAtivo && Array.isArray(backupMap[condoAtivo.id]) && backupMap[condoAtivo.id].length > 0) {
+          return backupMap[condoAtivo.id];
+        }
+        const todosBackup = Object.values(backupMap).flat();
+        if (todosBackup.length > 0) return todosBackup;
+      }
+    } catch {}
+
+    return condominios.flatMap((c) => c.moradores || []);
+  }, [condominios, botConfig.condominioId, botConfig.condominioNome]);
+
+  // Identifica automaticamente o registro do usuário logado na base de moradores do banco de dados
+  const moradorLogadoNaBase = useMemo(() => {
+    if (todosMoradoresImportados.length === 0) return null;
+    const emailUser = (currentUser.email || '').trim().toLowerCase();
+    const nomeUser = (currentUser.nome || '').trim().toLowerCase();
+
+    return (
+      todosMoradoresImportados.find((m) => m.id === currentUser.uid) ||
+      (emailUser
+        ? todosMoradoresImportados.find((m) => (m.email || '').trim().toLowerCase() === emailUser)
+        : undefined) ||
+      (nomeUser
+        ? todosMoradoresImportados.find((m) => (m.nomeMorador || '').trim().toLowerCase() === nomeUser)
+        : undefined) ||
+      (currentUser.role === 'vos_adm' ? todosMoradoresImportados[0] : null) ||
+      null
+    );
+  }, [todosMoradoresImportados, currentUser]);
+
+  // Pré-preenche automaticamente a Identificação do Remetente com os dados do banco de dados
+  useEffect(() => {
+    if (moradorLogadoNaBase) {
+      const blocoPrefix =
+        moradorLogadoNaBase.bloco && moradorLogadoNaBase.bloco !== 'Único'
+          ? `${moradorLogadoNaBase.bloco} - `
+          : '';
+      setRemetenteNome(moradorLogadoNaBase.nomeMorador);
+      setRemetenteUnidade(`${blocoPrefix}Unid. ${moradorLogadoNaBase.unidade} (${moradorLogadoNaBase.especificidade})`);
+      setRemetenteWhatsapp(moradorLogadoNaBase.whatsapp || moradorLogadoNaBase.telefone || currentUser.whatsapp || '');
+    } else {
+      setRemetenteNome(currentUser.nome || 'Morador');
+      setRemetenteUnidade(currentUser.unidade || 'Unidade Condominial');
+      setRemetenteWhatsapp(currentUser.whatsapp || '');
+    }
+  }, [moradorLogadoNaBase, currentUser]);
+
+  const gerarIdProtocoloUnico = (prefixo: 'FB' | 'REC' | 'SIND') => {
+    const sufixo = Math.random().toString(36).slice(2, 5).toUpperCase();
+    return `${prefixo}-${Date.now().toString().slice(-4)}${sufixo}`;
+  };
 
   // Auto-preencher Nome e WhatsApp do Destinatário quando o morador digita Bloco/Unidade no Passo 2
   useEffect(() => {
     if (!numeroDestino.trim() || todosMoradoresImportados.length === 0) return;
+    const alvoUnidade = numeroDestino.toLowerCase().replace(/^(?:apto|apartamento|unidade|unid\.?|ap\.?)\s*/i, '').trim();
+    const alvoBloco = blocoDestino.toLowerCase().replace(/^(?:bloco|torre|quadra|bl\.?)\s*/i, '').trim();
+
     const encontrado = todosMoradoresImportados.find((m) => {
-      const matchUnidade = m.unidade.toLowerCase().trim() === numeroDestino.toLowerCase().trim();
+      const mUnid = (m.unidade || '').toLowerCase().replace(/^(?:apto|apartamento|unidade|unid\.?|ap\.?)\s*/i, '').trim();
+      const matchUnidade =
+        mUnid === alvoUnidade ||
+        mUnid.split(/[,;/\s]+/).filter(Boolean).includes(alvoUnidade);
+
+      const mBlocoLimpo = (m.bloco || '').toLowerCase().replace(/^(?:bloco|torre|quadra|bl\.?)\s*/i, '').trim();
       const matchBloco =
-        !blocoDestino.trim() ||
-        m.bloco.toLowerCase().includes(blocoDestino.toLowerCase().trim()) ||
-        blocoDestino.toLowerCase().trim().includes(m.bloco.toLowerCase().trim());
+        !alvoBloco ||
+        mBlocoLimpo === 'único' ||
+        mBlocoLimpo === 'unico' ||
+        mBlocoLimpo.includes(alvoBloco) ||
+        alvoBloco.includes(mBlocoLimpo);
+
       return matchUnidade && matchBloco;
     });
     if (encontrado) {
@@ -218,13 +323,13 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
   };
 
   // Opção 1: Enviar Feedback
-  const handleEnviarFeedback = (e: React.FormEvent) => {
+  const handleEnviarFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!feedbackTexto.trim()) return;
 
     const novoFeedback: ChamadoBot = {
-      id: `FB-${Date.now().toString().slice(-4)}`,
-      condominioId: currentUser.condominioId || 'COND-101',
+      id: gerarIdProtocoloUnico('FB'),
+      condominioId: botConfig.condominioId || currentUser.condominioId || 'COND-101',
       tipo: 'feedback',
       reclamanteNome: remetenteNome.trim() || currentUser.nome,
       reclamanteUnidade: remetenteUnidade.trim() || 'Condômino',
@@ -241,6 +346,8 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
     };
 
     setChamados((prev) => [novoFeedback, ...prev]);
+    await saveDocumentToFirestore('chamadosBot', novoFeedback);
+
     setFeedbackTexto('');
     setFeedbackEnviadoSucesso(true);
     setTimeout(() => {
@@ -249,32 +356,27 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
     }, 2200);
   };
 
-  // Opção 2: Upload de arquivo de evidência (Passo 3)
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Opção 2: Upload real de arquivo de evidência (Passo 3) no Firebase Storage com fallback DataURL
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setEvidenciaNome(file.name);
-
-    if (file.size <= 800 * 1024 && file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          setEvidenciaUrl(reader.result);
-        }
-      };
-      reader.readAsDataURL(file);
-    } else {
-      setEvidenciaUrl('');
+    setUploadingEvidencia(true);
+    try {
+      const url = await uploadEvidenciaToStorage(file, 'evidencias_bot');
+      setEvidenciaUrl(url);
+    } finally {
+      setUploadingEvidencia(false);
     }
   };
 
   // Opção 2: Concluir Reclamação no Passo 4
-  const handleConcluirReclamacao = (abrirWaMeAgora: boolean) => {
+  const handleConcluirReclamacao = async (abrirWaMeAgora: boolean) => {
     const unidadeDestinoCompleta = `Bloco ${blocoDestino.trim() || 'Único'} - Unid. ${numeroDestino.trim() || 'S/N'}`;
 
     const novaReclamacao: ChamadoBot = {
-      id: `REC-${Date.now().toString().slice(-4)}`,
-      condominioId: currentUser.condominioId || 'COND-101',
+      id: gerarIdProtocoloUnico('REC'),
+      condominioId: botConfig.condominioId || currentUser.condominioId || 'COND-101',
       tipo: 'reclamacao',
       reclamanteNome: remetenteNome.trim() || currentUser.nome,
       reclamanteUnidade: remetenteUnidade.trim() || 'Unidade não informada',
@@ -295,6 +397,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
     };
 
     setChamados((prev) => [novaReclamacao, ...prev]);
+    await saveDocumentToFirestore('chamadosBot', novaReclamacao);
 
     if (abrirWaMeAgora) {
       window.open(gerarMensagemAmigavelWhatsApp(novaReclamacao), '_blank');
@@ -313,13 +416,13 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
   };
 
   // Opção 3: Falar Diretamente com o Síndico (Registra no Painel e Abre Conversa Direta no WhatsApp do Síndico)
-  const handleFalarComSindico = (e: React.FormEvent) => {
+  const handleFalarComSindico = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!assuntoSindico.trim()) return;
 
     const novoAtendimento: ChamadoBot = {
-      id: `SIND-${Date.now().toString().slice(-4)}`,
-      condominioId: currentUser.condominioId || 'COND-101',
+      id: gerarIdProtocoloUnico('SIND'),
+      condominioId: botConfig.condominioId || currentUser.condominioId || 'COND-101',
       tipo: 'falar_sindico',
       reclamanteNome: remetenteNome.trim() || currentUser.nome,
       reclamanteUnidade: remetenteUnidade.trim() || 'Condômino',
@@ -336,8 +439,8 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
     };
 
     setChamados((prev) => [novoAtendimento, ...prev]);
+    await saveDocumentToFirestore('chamadosBot', novoAtendimento);
 
-    // Abre o WhatsApp do Síndico direto com a identificação do morador e o assunto (Custo R$ 0,00)
     const foneSindico = botConfig.whatsappSindicoBot.replace(/\D/g, '');
     const msgParaSindico =
       `👋 *Atendimento Direto com o Síndico — ${botConfig.condominioNome}*\n\n` +
@@ -354,43 +457,76 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
     setModoChat('menu');
   };
 
-  const marcarNotificadoWpp = (id: string) => {
-    setChamados((prev) =>
-      prev.map((c) =>
-        c.id === id ? { ...c, status: 'notificado_bot', notificacaoWppEnviada: true, precisaAtendimentoHumano: false } : c
-      )
-    );
+  const marcarNotificadoWpp = async (id: string) => {
+    const alvo = chamados.find((c) => c.id === id);
+    if (!alvo) return;
+    const atualizado: ChamadoBot = {
+      ...alvo,
+      status: 'notificado_bot',
+      notificacaoWppEnviada: true,
+      precisaAtendimentoHumano: false
+    };
+    setChamados((prev) => prev.map((c) => (c.id === id ? atualizado : c)));
+    await saveDocumentToFirestore('chamadosBot', atualizado);
   };
 
-  const escalarParaSindico = (id: string) => {
-    setChamados((prev) =>
-      prev.map((c) =>
-        c.id === id ? { ...c, status: 'aguardando_sindico', precisaAtendimentoHumano: true } : c
-      )
-    );
+  const escalarParaSindico = async (id: string) => {
+    const alvo = chamados.find((c) => c.id === id);
+    if (!alvo) return;
+    const atualizado: ChamadoBot = {
+      ...alvo,
+      status: 'aguardando_sindico',
+      precisaAtendimentoHumano: true
+    };
+    setChamados((prev) => prev.map((c) => (c.id === id ? atualizado : c)));
+    await saveDocumentToFirestore('chamadosBot', atualizado);
   };
 
-  const marcarComoResolvido = (id: string) => {
-    setChamados((prev) =>
-      prev.map((c) =>
-        c.id === id ? { ...c, status: 'resolvido', precisaAtendimentoHumano: false } : c
-      )
-    );
+  const marcarComoResolvido = async (id: string) => {
+    const alvo = chamados.find((c) => c.id === id);
+    if (!alvo) return;
+    const atualizado: ChamadoBot = {
+      ...alvo,
+      status: 'resolvido',
+      precisaAtendimentoHumano: false
+    };
+    setChamados((prev) => prev.map((c) => (c.id === id ? atualizado : c)));
+    await saveDocumentToFirestore('chamadosBot', atualizado);
   };
 
-  const removerChamado = (id: string) => {
+  const removerChamado = async (id: string) => {
+    if (!isSindicoOrAdm) return;
     setChamados((prev) => prev.filter((c) => c.id !== id));
+    await deleteDocumentFromFirestore('chamadosBot', id);
   };
 
-  const chamadosFiltrados = chamados.filter((c) => {
+  // Isolamento estrito por condomínio + visão de morador
+  const chamadosVisiveisPerfil = useMemo(() => {
+    const condoIdUsuario = currentUser.condominioId || botConfig.condominioId;
+    const filtradosPorCondo =
+      currentUser.role === 'vos_adm'
+        ? chamados
+        : chamados.filter((c) => !c.condominioId || c.condominioId === condoIdUsuario);
+
+    if (isSindicoOrAdm) return filtradosPorCondo;
+    const nomeNorm = (remetenteNome || currentUser.nome || '').toLowerCase().trim();
+    const unidNorm = (remetenteUnidade || currentUser.unidade || '').toLowerCase().trim();
+    return filtradosPorCondo.filter(
+      (c) =>
+        (nomeNorm && c.reclamanteNome.toLowerCase().trim() === nomeNorm) ||
+        (unidNorm && c.reclamanteUnidade.toLowerCase().trim() === unidNorm)
+    );
+  }, [chamados, isSindicoOrAdm, remetenteNome, remetenteUnidade, currentUser, botConfig.condominioId]);
+
+  const chamadosFiltrados = chamadosVisiveisPerfil.filter((c) => {
     const tipoItem = c.tipo || 'reclamacao';
     if (filtroCentral === 'todos') return true;
     return tipoItem === filtroCentral;
   });
 
-  const totalReclamacoes = chamados.filter((c) => (c.tipo || 'reclamacao') === 'reclamacao').length;
-  const totalFeedbacks = chamados.filter((c) => c.tipo === 'feedback').length;
-  const totalFalarSindico = chamados.filter((c) => c.tipo === 'falar_sindico').length;
+  const totalReclamacoes = chamadosVisiveisPerfil.filter((c) => (c.tipo || 'reclamacao') === 'reclamacao').length;
+  const totalFeedbacks = chamadosVisiveisPerfil.filter((c) => c.tipo === 'feedback').length;
+  const totalFalarSindico = chamadosVisiveisPerfil.filter((c) => c.tipo === 'falar_sindico').length;
 
   return (
     <div className="p-6 bg-white text-slate-900 rounded-2xl shadow-xs border border-slate-200 space-y-6">
@@ -402,11 +538,8 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
           </div>
           <div>
             <h2 className="text-lg font-bold text-[#1c3220]">
-              Chatbot do Síndico — API WhatsApp (1. Feedback • 2. Reclamação • 3. Falar com Síndico)
+              Chatbot do Síndico
             </h2>
-            <p className="text-xs text-slate-500">
-              Arquitetura completa Custo R$ 0,00 via `wa.me`: recebe Feedbacks, Reclamações em 4 passos (com evidência) e chamados diretos ao Síndico.
-            </p>
           </div>
         </div>
 
@@ -418,7 +551,8 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
         </div>
       </div>
 
-      {/* BARRA DE CONFIGURAÇÃO DA API WHATSAPP + LINK DE ACIONAMENTO PARA OS MORADORES */}
+      {/* BARRA DE CONFIGURAÇÃO DA API WHATSAPP + LINK DE ACIONAMENTO (VISÍVEL P/ SÍNDICO E VOS ADM) */}
+      {isSindicoOrAdm && (
       <div className="bg-[#f2f5f1] border border-slate-200 p-4 rounded-2xl space-y-3">
         <form
           onSubmit={handleSaveApiConfig}
@@ -513,6 +647,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
           </div>
         )}
       </div>
+      )}
 
       {/* ÁREA PRINCIPAL: CHATBOT COM AS 3 OPÇÕES (ESQUERDA) + CENTRAL DO SÍNDICO (DIREITA) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -553,18 +688,43 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
           <div className="p-4 space-y-4">
             {/* Identificação do Remetente (Morador que está usando o Chat) */}
             <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2">
-              <span className="text-[10px] font-bold text-[#2d5a32] uppercase tracking-wider block">
-                Identificação do Remetente (Morador)
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold text-[#2d5a32] uppercase tracking-wider block">
+                  Identificação do Remetente (Morador)
+                </span>
+                {currentUser.role === 'vos_adm' && todosMoradoresImportados.length > 0 && (
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      const m = todosMoradoresImportados.find((item) => item.id === e.target.value);
+                      if (m) {
+                        setRemetenteNome(m.nomeMorador);
+                        const blocoPrefix = m.bloco && m.bloco !== 'Único' ? `${m.bloco} - ` : '';
+                        setRemetenteUnidade(`${blocoPrefix}Unid. ${m.unidade} (${m.especificidade})`);
+                        setRemetenteWhatsapp(m.whatsapp || m.telefone || '');
+                      }
+                    }}
+                    className="bg-[#e8f0e6] border border-[#2d5a32]/30 rounded-lg px-2 py-0.5 text-[10px] font-bold text-[#1c3220] cursor-pointer outline-hidden"
+                  >
+                    <option value="">-- Selecionar Minha Unidade ({todosMoradoresImportados.length}) --</option>
+                    {todosMoradoresImportados.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        Unid. {m.unidade} ({m.especificidade}) — {m.nomeMorador}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="text-[10px] font-bold text-slate-600 block mb-0.5">Seu Nome *</label>
                   <input
                     type="text"
                     value={remetenteNome}
-                    onChange={(e) => setRemetenteNome(e.target.value)}
-                    placeholder="Ex: Carlos"
-                    className="w-full bg-[#f8faf6] border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-900 outline-hidden focus:ring-1 focus:ring-[#2d5a32]"
+                    readOnly
+                    disabled
+                    title="Dado pré-preenchido automaticamente do banco de dados do condomínio"
+                    className="w-full bg-slate-200/80 border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-700 font-bold cursor-not-allowed select-none"
                   />
                 </div>
                 <div>
@@ -572,9 +732,10 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                   <input
                     type="text"
                     value={remetenteUnidade}
-                    onChange={(e) => setRemetenteUnidade(e.target.value)}
-                    placeholder="Bloco A - 402"
-                    className="w-full bg-[#f8faf6] border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-900 outline-hidden focus:ring-1 focus:ring-[#2d5a32]"
+                    readOnly
+                    disabled
+                    title="Dado pré-preenchido automaticamente do banco de dados do condomínio"
+                    className="w-full bg-slate-200/80 border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-700 font-semibold cursor-not-allowed select-none"
                   />
                 </div>
                 <div>
@@ -813,7 +974,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                       <strong>Passo 2:</strong> Informe o <strong>Bloco</strong> e o <strong>Número da Unidade</strong> de destino da reclamação (se a planilha Excel do condomínio estiver anexada, os dados de WhatsApp são puxados automaticamente).
                     </div>
 
-                    {todosMoradoresImportados.length > 0 && (
+                    {isSindicoOrAdm && todosMoradoresImportados.length > 0 && (
                       <div>
                         <label className="text-[11px] font-bold text-[#2d5a32] block mb-1">
                           Selecionar Unidade da Planilha do Condomínio ({todosMoradoresImportados.length} unidades):
@@ -846,7 +1007,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                         <label className="text-xs font-bold text-slate-700 block mb-1">Bloco de Destino *</label>
                         <input
                           type="text"
-                          placeholder="Ex: Bloco A / Torre 1"
+                          placeholder="Ex: Bloco A / Único"
                           value={blocoDestino}
                           onChange={(e) => setBlocoDestino(e.target.value)}
                           className="w-full bg-[#f8faf6] border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:ring-2 focus:ring-[#2d5a32] outline-hidden font-semibold"
@@ -856,7 +1017,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                         <label className="text-xs font-bold text-slate-700 block mb-1">Número / Apto *</label>
                         <input
                           type="text"
-                          placeholder="Ex: 302 / Casa 04"
+                          placeholder="Ex: 101 / 302"
                           value={numeroDestino}
                           onChange={(e) => setNumeroDestino(e.target.value)}
                           className="w-full bg-[#f8faf6] border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:ring-2 focus:ring-[#2d5a32] outline-hidden font-semibold"
@@ -864,28 +1025,39 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="text-xs font-bold text-slate-700 block mb-1">Nome do Destinatário</label>
-                        <input
-                          type="text"
-                          placeholder="Ex: João Silva (Opcional)"
-                          value={moradorAcusadoNome}
-                          onChange={(e) => setMoradorAcusadoNome(e.target.value)}
-                          className="w-full bg-[#f8faf6] border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:ring-2 focus:ring-[#2d5a32] outline-hidden"
-                        />
+                    {isSindicoOrAdm ? (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="text-xs font-bold text-slate-700 block mb-1">Nome do Destinatário</label>
+                          <input
+                            type="text"
+                            placeholder="Ex: João Silva (Opcional)"
+                            value={moradorAcusadoNome}
+                            onChange={(e) => setMoradorAcusadoNome(e.target.value)}
+                            className="w-full bg-[#f8faf6] border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:ring-2 focus:ring-[#2d5a32] outline-hidden"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs font-bold text-slate-700 block mb-1">WhatsApp do Destinatário</label>
+                          <input
+                            type="text"
+                            placeholder="5541999999999"
+                            value={moradorAcusadoWhatsapp}
+                            onChange={(e) => setMoradorAcusadoWhatsapp(e.target.value)}
+                            className="w-full bg-[#f8faf6] border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 font-mono focus:ring-2 focus:ring-[#2d5a32] outline-hidden"
+                          />
+                        </div>
                       </div>
-                      <div>
-                        <label className="text-xs font-bold text-slate-700 block mb-1">WhatsApp do Destinatário</label>
-                        <input
-                          type="text"
-                          placeholder="5541999999999"
-                          value={moradorAcusadoWhatsapp}
-                          onChange={(e) => setMoradorAcusadoWhatsapp(e.target.value)}
-                          className="w-full bg-[#f8faf6] border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 font-mono focus:ring-2 focus:ring-[#2d5a32] outline-hidden"
-                        />
-                      </div>
-                    </div>
+                    ) : (
+                      moradorAcusadoNome && (
+                        <div className="bg-emerald-50 border border-emerald-200 p-2.5 rounded-xl text-[11px] text-emerald-900 flex items-center gap-2 font-semibold">
+                          <CheckCircle2 className="w-4 h-4 text-[#2d5a32] shrink-0" />
+                          <span>
+                            Unidade localizada na base do condomínio. Os dados de contato do morador estão vinculados com sigilo (LGPD) para mediação da Sindicância.
+                          </span>
+                        </div>
+                      )
+                    )}
 
                     <div className="flex gap-2">
                       <button
@@ -928,7 +1100,11 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                       />
                       <Paperclip className="w-6 h-6 text-[#2d5a32] mx-auto" />
                       <p className="text-xs font-bold text-[#1c3220]">
-                        {evidenciaNome ? `Evidência anexada: ${evidenciaNome}` : 'Clique para anexar Foto, Áudio, Vídeo ou PDF'}
+                        {uploadingEvidencia
+                          ? 'Enviando evidência para a nuvem...'
+                          : evidenciaNome
+                          ? `Evidência anexada: ${evidenciaNome}`
+                          : 'Clique para anexar Foto, Áudio, Vídeo ou PDF'}
                       </p>
                       <p className="text-[10px] text-slate-500">
                         Ou descreva abaixo o link/detalhe da evidência para análise
@@ -994,7 +1170,13 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                         <span>Destino: Bloco {blocoDestino || 'Único'} - Unid. {numeroDestino}</span>
                       </div>
                       <p>
-                        🤖 <strong>{botConfig.nomeAssistente}</strong>: Olá, <strong>{moradorAcusadoNome || `Morador(a) da Unid. ${numeroDestino}`}</strong>!
+                        🤖 <strong>{botConfig.nomeAssistente}</strong>: Olá,{' '}
+                        <strong>
+                          {isSindicoOrAdm
+                            ? moradorAcusadoNome || `Morador(a) da Unid. ${numeroDestino}`
+                            : `Responsável da Unid. ${numeroDestino}`}
+                        </strong>
+                        !
                       </p>
                       <p>
                         Recebemos um apontamento sobre <strong>{categoria}</strong>: <em>"{relatoReclamacao}"</em>
@@ -1005,31 +1187,53 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                     </div>
 
                     <div className="space-y-2">
-                      <button
-                        type="button"
-                        onClick={() => handleConcluirReclamacao(true)}
-                        className="w-full bg-[#2d5a32] hover:bg-[#1f4223] text-white font-bold py-2.5 px-3 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer transition shadow-md"
-                      >
-                        <Send className="w-4 h-4" />
-                        <span>Registrar e Disparar Aviso Amigável no WhatsApp (R$ 0,00)</span>
-                      </button>
+                      {isSindicoOrAdm ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleConcluirReclamacao(true)}
+                            className="w-full bg-[#2d5a32] hover:bg-[#1f4223] text-white font-bold py-2.5 px-3 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer transition shadow-md"
+                          >
+                            <Send className="w-4 h-4" />
+                            <span>Registrar e Disparar Aviso Amigável no WhatsApp (R$ 0,00)</span>
+                          </button>
 
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setPassoReclamacao(3)}
-                          className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
-                        >
-                          Voltar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleConcluirReclamacao(false)}
-                          className="flex-1 bg-slate-100 hover:bg-slate-200 text-[#1c3220] border border-slate-300 font-bold py-2 px-3 rounded-xl text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
-                        >
-                          <span>Apenas Registrar no Painel (Síndico Dispara Depois)</span>
-                        </button>
-                      </div>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setPassoReclamacao(3)}
+                              className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                            >
+                              Voltar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleConcluirReclamacao(false)}
+                              className="flex-1 bg-slate-100 hover:bg-slate-200 text-[#1c3220] border border-slate-300 font-bold py-2 px-3 rounded-xl text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
+                            >
+                              <span>Apenas Registrar no Painel (Síndico Dispara Depois)</span>
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setPassoReclamacao(3)}
+                            className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                          >
+                            Voltar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleConcluirReclamacao(false)}
+                            className="flex-1 bg-[#2d5a32] hover:bg-[#1f4223] text-white font-bold py-2.5 px-3 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer transition shadow-md"
+                          >
+                            <Send className="w-4 h-4" />
+                            <span>Enviar Reclamação c/ Sigilo para a Sindicância</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1108,10 +1312,18 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
             <div>
               <h3 className="text-sm font-bold text-[#1c3220]">
-                Central do Chatbot do Síndico — Histórico Completo ({chamadosFiltrados.length})
+                {isSindicoOrAdm
+                  ? `Central do Chatbot do Síndico — Histórico Completo (${chamadosFiltrados.length})`
+                  : `Meus Protocolos Enviados (${chamadosFiltrados.length})`}
               </h3>
               <p className="text-[11px] text-slate-500">
-                Conste todas as <strong>Reclamações</strong>, <strong>Feedbacks</strong> e <strong>Solicitações ao Síndico</strong> com Remetente e Destinatário
+                {isSindicoOrAdm ? (
+                  <>
+                    Constam todas as <strong>Reclamações</strong>, <strong>Feedbacks</strong> e <strong>Solicitações ao Síndico</strong> com Remetente e Destinatário
+                  </>
+                ) : (
+                  <>Acompanhe o status das suas manifestações enviadas para a Sindicância</>
+                )}
               </p>
             </div>
 
@@ -1124,7 +1336,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                   filtroCentral === 'todos' ? 'bg-[#1c3220] text-white' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Todos ({chamados.length})
+                Todos ({chamadosVisiveisPerfil.length})
               </button>
               <button
                 type="button"
@@ -1215,13 +1427,15 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                             ? '✅ Analisado / Resolvido'
                             : '🤖 Avisado via WhatsApp (Grátis)'}
                         </span>
-                        <button
-                          onClick={() => removerChamado(c.id)}
-                          className="text-slate-400 hover:text-rose-600 p-1 rounded-lg hover:bg-rose-50 cursor-pointer"
-                          title="Excluir registro"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {isSindicoOrAdm && (
+                          <button
+                            onClick={() => removerChamado(c.id)}
+                            className="text-slate-400 hover:text-rose-600 p-1 rounded-lg hover:bg-rose-50 cursor-pointer"
+                            title="Excluir registro"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1254,13 +1468,17 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                             Destinatário (Para quem foi)
                           </span>
                           <p className="font-bold text-slate-900 truncate">
-                            {c.moradorAcusadoNome || 'Responsável da Unidade'}
+                            {isSindicoOrAdm
+                              ? c.moradorAcusadoNome || 'Responsável da Unidade'
+                              : isFeedback || isFalarSindico
+                              ? 'Sindicância / Administração'
+                              : 'Unidade Notificada (Dados sob Sigilo LGPD)'}
                           </p>
                           <p className="text-[11px] text-amber-800 font-semibold truncate">
                             {c.blocoDestino || c.numeroDestino
                               ? `Bloco ${c.blocoDestino || '-'} • Unid. ${c.numeroDestino || '-'}`
                               : c.unidadeAcusada}
-                            {c.moradorAcusadoWhatsapp ? ` • Wpp: ${c.moradorAcusadoWhatsapp}` : ''}
+                            {isSindicoOrAdm && c.moradorAcusadoWhatsapp ? ` • Wpp: ${c.moradorAcusadoWhatsapp}` : ''}
                           </p>
                         </div>
                       </div>
@@ -1298,6 +1516,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                     </div>
 
                     {/* Ações Rápidas do Síndico */}
+                    {isSindicoOrAdm && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       {/* Botão para Reclamação: Enviar Aviso Amigável ao Destinatário via wa.me */}
                       {!isFeedback && !isFalarSindico && (
@@ -1348,6 +1567,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                         </button>
                       )}
                     </div>
+                    )}
                   </div>
                 );
               })}
