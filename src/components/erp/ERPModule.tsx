@@ -309,8 +309,8 @@ export const ERPModule: React.FC<ERPModuleProps> = ({
           </div>
 
           {/* Search and Filters */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="relative flex-1 min-w-[240px]">
+          <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 text-xs">
+            <div className="relative w-full sm:flex-1 sm:min-w-[240px]">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
               <input
                 type="text"
@@ -321,12 +321,12 @@ export const ERPModule: React.FC<ERPModuleProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-slate-500">Filtrar Status:</span>
+            <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
+              <span className="font-semibold text-slate-500 shrink-0">Filtrar Status:</span>
               <select
                 value={statusFiltro}
                 onChange={(e) => setStatusFiltro(e.target.value)}
-                className="p-2 border rounded-xl font-medium bg-slate-50"
+                className="flex-1 sm:flex-none p-2 border rounded-xl font-medium bg-slate-50"
               >
                 <option value="todos">Todos ({condominios.length})</option>
                 <option value="Cliente Fidelizado">Cliente Fidelizado</option>
@@ -340,7 +340,7 @@ export const ERPModule: React.FC<ERPModuleProps> = ({
 
           {/* Planilha Grid / Table */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Tabela de condomínios">
               <table className="w-full text-xs text-left border-collapse">
                 <thead className="bg-[#1c3220] text-white font-bold text-[11px] uppercase tracking-wider">
                   <tr>

@@ -331,7 +331,7 @@ export default function App() {
       onResetData={handleResetData}
     >
       {/* Main Content Area */}
-      <main className="flex-1 pb-16">
+      <main className="flex-1 pb-24 md:pb-16 min-w-0">
         {activeTab === 'crm' && currentUser.role === 'vos_adm' && (
           <CRMModule
             condominios={condominios}
@@ -379,7 +379,7 @@ export default function App() {
       </main>
 
       {/* Footer */}
-      <footer className="bg-[#142618] text-emerald-200/80 text-xs py-4 border-t border-[#244528] print:hidden">
+      <footer className="bg-[#142618] text-emerald-200/80 text-xs pt-4 pb-20 md:pb-4 border-t border-[#244528] print:hidden">
         <div className="max-w-7xl mx-auto px-4 text-center flex flex-col sm:flex-row items-center justify-between gap-2">
           <p className="font-medium">
             © 2026 <strong className="text-white">VOS CONDO ADMINISTRADORA LTDA</strong> • CNPJ 66.072.162/0001-43

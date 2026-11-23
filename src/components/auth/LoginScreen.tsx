@@ -269,21 +269,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, condom
     selectedRole === 'vos_adm' ? 'VOS ADM' : selectedRole === 'sindico' ? 'SINDICO' : 'MORADOR';
 
   return (
-    <div className="min-h-screen bg-[#122b17] text-white flex items-center justify-center p-4 sm:p-8 relative overflow-hidden font-sans">
-      <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center z-10 my-auto">
+    <div className="min-h-dvh bg-[#122b17] text-white flex flex-col justify-between p-4 sm:p-8 safe-top safe-bottom relative font-sans">
+      <div className="w-full max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-8 lg:gap-12 items-center z-10 my-auto py-2 sm:py-4">
         {/* Left Side: Brand Identity */}
-        <div className="lg:col-span-6 flex flex-col items-center lg:items-start text-center lg:text-left px-4">
-          <div className="space-y-2">
-            <div className="inline-block px-3 py-1 bg-emerald-900/60 border border-emerald-700/50 rounded-full text-emerald-300 text-xs font-semibold tracking-widest uppercase mb-2">
+        <div className="lg:col-span-6 flex flex-col items-center lg:items-start text-center lg:text-left px-2 sm:px-4">
+          <div className="space-y-1.5 sm:space-y-2">
+            <div className="inline-block px-3 py-1 bg-emerald-900/60 border border-emerald-700/50 rounded-full text-emerald-300 text-[10px] sm:text-xs font-semibold tracking-widest uppercase mb-1 sm:mb-2">
               PLATAFORMA MULTI-PERFIL VOS
             </div>
-            <h1 className="text-5xl sm:text-6xl font-black text-white tracking-wider font-sans">
+            <h1 className="text-4xl sm:text-6xl font-black text-white tracking-wider font-sans">
               VOS
             </h1>
-            <p className="text-xl sm:text-2xl font-bold text-emerald-300 tracking-[0.35em] uppercase">
+            <p className="text-lg sm:text-2xl font-bold text-emerald-300 tracking-[0.28em] sm:tracking-[0.35em] uppercase">
               CONDOMÍNIOS
             </p>
-            <p className="text-base sm:text-lg font-serif italic text-emerald-100/90 pt-4 max-w-md font-medium leading-relaxed">
+            <p className="text-xs sm:text-lg font-serif italic text-emerald-100/90 pt-2 sm:pt-4 max-w-md font-medium leading-relaxed">
               Plataforma Integrada de Gestão Comercial (CRM), Operação Condominial (ERP), Chatbot e Saúde VOS.
             </p>
           </div>
@@ -291,7 +291,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, condom
 
         {/* Right Side: Lock Screen Card with RBAC Role Selector */}
         <div className="lg:col-span-6 w-full max-w-md mx-auto">
-          <div className="bg-[#1b3d22] border-2 border-[#2f6338] rounded-3xl shadow-2xl p-6 sm:p-8 relative overflow-hidden">
+          <div className="bg-[#1b3d22] border-2 border-[#2f6338] rounded-3xl shadow-2xl p-5 sm:p-8 relative overflow-hidden">
             {/* Top Shield Header */}
             <div className="flex items-start gap-4 mb-5 pb-4 border-b border-[#2d5d36]">
               <div className="p-3 bg-emerald-900/80 text-emerald-300 rounded-2xl border border-emerald-600/50 shrink-0 shadow-xs">
@@ -388,6 +388,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, condom
                   </div>
                   <input
                     type={showPassword ? 'text' : 'password'}
+                    inputMode={selectedRole === 'vos_adm' ? 'text' : 'numeric'}
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -397,10 +398,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, condom
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-0 pr-4 flex items-center text-emerald-400/80 hover:text-emerald-200 transition-colors cursor-pointer"
+                    className="absolute inset-y-0 right-0 pr-3 pl-2 flex items-center text-emerald-400/80 hover:text-emerald-200 transition-colors cursor-pointer"
                     title={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
                   >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    {showPassword ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
                   </button>
                 </div>
               </div>
@@ -424,7 +426,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess, condom
         </div>
       </div>
 
-      <div className="absolute bottom-3 left-0 right-0 text-center text-[11px] text-emerald-300/60 font-medium pointer-events-none">
+      <div className="pt-4 pb-1 text-center text-[11px] text-emerald-300/60 font-medium">
         © 2026 VOS CONDO ADMINISTRADORA LTDA • CNPJ 66.072.162/0001-43
       </div>
     </div>

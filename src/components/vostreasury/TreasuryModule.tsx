@@ -476,7 +476,7 @@ export const TreasuryModule: React.FC<TreasuryModuleProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-bold mb-1">CNPJ</label>
                   <input
@@ -528,7 +528,7 @@ export const TreasuryModule: React.FC<TreasuryModuleProps> = ({
               </div>
 
               {/* Star rating inputs */}
-              <div className="grid grid-cols-2 gap-2 bg-slate-50 p-3 rounded-xl border">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-slate-50 p-3 rounded-xl border">
                 <div>
                   <label className="block font-bold text-[10px] text-slate-600 mb-1">Nível de Serviço (1-5)</label>
                   <select

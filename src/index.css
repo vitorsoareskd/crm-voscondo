@@ -1,5 +1,81 @@
 @import "tailwindcss";
 
+/* Mobile & Form-Factor Adaptation Foundation */
+:root {
+  --target-size: 24px;
+  --mobile-bottom-nav-height: 4.25rem;
+}
+
+html {
+  scroll-padding-top: calc(4rem + env(safe-area-inset-top, 0px));
+  scroll-padding-bottom: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom, 0px));
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  overflow-wrap: break-word;
+  -webkit-tap-highlight-color: transparent;
+}
+
+img,
+video {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+:where(a, code) {
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p,
+li {
+  text-wrap: pretty;
+}
+
+/* Smooth horizontal scrolling for data tables and wide panels on touch devices */
+.overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+/* Touch devices: ensure comfortable hit targets (WCAG 2.5.5) and prevent iOS zoom on inputs */
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+
+  :where(select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"])) {
+    min-block-size: 40px;
+  }
+
+  /* Prevent iOS Safari auto-zoom when focusing form inputs smaller than 16px */
+  @media (max-width: 639px) {
+    :where(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) {
+      font-size: max(16px, 1em);
+    }
+  }
+}
+
+/* Safe-area inset helpers for edge-to-edge mobile displays (notches / home indicator) */
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
+
+.safe-x {
+  padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+}
+
 /* Custom Translucent / Semi-opaque Scrollbar Styling */
 ::-webkit-scrollbar {
   width: 8px;

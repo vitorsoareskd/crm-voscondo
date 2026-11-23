@@ -704,8 +704,8 @@ export const ExtratoFinanceiroSection: React.FC<ExtratoFinanceiroSectionProps> =
 
       {/* Modal: Novo Lançamento Financeiro */}
       {showAddModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-xl border border-slate-200">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50 overflow-y-auto">
+          <div className="bg-white rounded-2xl p-4 sm:p-6 max-w-lg w-full max-h-[90dvh] overflow-y-auto space-y-4 shadow-xl border border-slate-200">
             <div className="flex items-center justify-between border-b pb-3">
               <h3 className="font-bold text-base text-[#1c3220] flex items-center gap-2">
                 <FileSpreadsheet className="w-5 h-5 text-[#2d5a32]" />
@@ -763,7 +763,7 @@ export const ExtratoFinanceiroSection: React.FC<ExtratoFinanceiroSectionProps> =
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold mb-1 text-slate-700">Data do Fluxo *</label>
                   <input
@@ -793,7 +793,7 @@ export const ExtratoFinanceiroSection: React.FC<ExtratoFinanceiroSectionProps> =
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold mb-1 text-slate-700">Valor (R$) *</label>
                   <input

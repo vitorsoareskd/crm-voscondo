@@ -500,8 +500,8 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="col-span-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
                     <label className="block font-bold text-slate-700 mb-1">Nome do Condomínio *</label>
                     <input
                       type="text"
@@ -512,7 +512,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-[#2d5a32] focus:border-transparent outline-hidden font-medium"
                     />
                   </div>
-                  <div className="col-span-1">
+                  <div className="sm:col-span-1">
                     <div className="flex items-center justify-between mb-1">
                       <label className="block font-bold text-slate-700">ID do Condomínio</label>
                       <button
@@ -534,7 +534,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">Número de Unidades *</label>
                     <input
@@ -561,7 +561,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">Plano Escolhido *</label>
                     <select
@@ -984,8 +984,8 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
 
       {/* Modal Lançar Novo Serviço Prestado */}
       {modalNovoServico && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-5">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-6 shadow-2xl border border-slate-200 space-y-5">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <FileText className="w-5 h-5 text-[#2d5a32]" />
@@ -1000,8 +1000,8 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
             </div>
 
             <form onSubmit={handleSalvarServicoPrestado} className="space-y-4 text-xs">
-              <div className="grid grid-cols-3 gap-3">
-                <div className="col-span-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-1">
                   <label className="block font-bold text-slate-700 mb-1">Data *</label>
                   <input
                     type="date"
@@ -1011,7 +1011,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono focus:ring-2 focus:ring-[#2d5a32]"
                   />
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="block font-bold text-slate-700 mb-1">Selecionar Cliente Existente (Opcional)</label>
                   <select
                     onChange={(e) => handleSelectCondoParaServico(e.target.value)}
@@ -1027,7 +1027,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">CNPJ Cliente *</label>
                   <input
@@ -1064,7 +1064,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Horas Trabalhadas *</label>
                   <input

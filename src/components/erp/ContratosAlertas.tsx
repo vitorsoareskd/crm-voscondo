@@ -946,10 +946,10 @@ export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios 
 
       {/* MODAL PARA ADICIONAR CONTRATO FORMAL */}
       {modalNovoContrato && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50 overflow-y-auto">
           <form
             onSubmit={handleAdicionarContrato}
-            className="bg-white rounded-2xl p-6 max-w-md w-full space-y-4 shadow-xl border border-slate-200"
+            className="bg-white rounded-2xl p-4 sm:p-6 max-w-md w-full max-h-[90dvh] overflow-y-auto space-y-4 shadow-xl border border-slate-200"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h4 className="font-bold text-sm text-[#1c3220]">Cadastrar Contrato para Monitoramento</h4>
@@ -977,7 +977,7 @@ export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios 
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">Honorários (R$) *</label>
                   <input

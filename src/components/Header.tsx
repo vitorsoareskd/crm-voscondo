@@ -386,10 +386,10 @@ export const Header: React.FC<HeaderProps> = ({
   );
 
   return (
-    <div className="min-h-screen flex bg-[#e9efe7] text-slate-900 font-sans selection:bg-[#2d5a32] selection:text-white">
+    <div className="min-h-dvh flex bg-[#e9efe7] text-slate-900 font-sans selection:bg-[#2d5a32] selection:text-white">
       {/* SIDEBAR VERTICAL FIXA (EXPANSÍVEL / RECOLHÍVEL EM TELAS MD+) */}
       <aside
-        className={`hidden md:flex md:flex-col shrink-0 bg-[#142618] text-white border-r border-[#244528] sticky top-0 h-screen print:hidden shadow-xl z-30 transition-all duration-200 overflow-hidden ${
+        className={`hidden md:flex md:flex-col shrink-0 bg-[#142618] text-white border-r border-[#244528] sticky top-0 h-dvh print:hidden shadow-xl z-30 transition-all duration-200 overflow-hidden ${
           sidebarOpen ? 'md:w-60 lg:w-64' : 'md:w-0 border-r-0'
         }`}
       >
@@ -403,21 +403,36 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* DRAWER MOBILE (APENAS TELAS < 768px) */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex print:hidden">
+        <div className="fixed inset-0 z-50 md:hidden flex print:hidden" role="dialog" aria-modal="true" aria-label="Menu de navegação">
           <div
             className="fixed inset-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-72 max-w-[85vw] bg-[#142618] text-white h-full flex flex-col shadow-2xl z-10 border-r border-[#244528]">
+          <aside className="relative w-72 max-w-[85dvw] bg-[#142618] text-white h-dvh flex flex-col shadow-2xl z-10 border-r border-[#244528] safe-top safe-bottom">
             <div className="p-4 border-b border-[#244528] bg-[#1c3220] flex items-center justify-between">
               <VosLogo variant="header" onDarkBg={true} size="sm" />
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-1.5 rounded-lg text-emerald-200 hover:text-white hover:bg-[#244528] cursor-pointer"
+                aria-label="Fechar menu"
+                className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-emerald-200 hover:text-white hover:bg-[#244528] cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-5 h-5" aria-hidden="true" />
               </button>
+            </div>
+            {/* Perfil logado visível no drawer mobile */}
+            <div className="px-4 py-2.5 bg-[#102014] border-b border-[#244528] flex items-center gap-2.5">
+              <span className="p-1.5 bg-emerald-950 text-amber-400 rounded-lg shrink-0">
+                <UserCheck className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <span className="block text-[10px] text-amber-400 font-bold uppercase tracking-wider">
+                  {role === 'vos_adm' ? 'Perfil: VOS Adm' : role === 'sindico' ? 'Perfil: Síndico' : 'Perfil: Morador'}
+                </span>
+                <span className="block text-xs font-semibold text-white truncate">
+                  {currentUser?.nome || 'adm@voscondo.com'}
+                </span>
+              </div>
             </div>
             {renderSidebarNav()}
           </aside>
@@ -427,39 +442,39 @@ export const Header: React.FC<HeaderProps> = ({
       {/* ÁREA PRINCIPAL (TOPBAR + CONTEÚDO) */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* TOPBAR ENXUTA */}
-        <header className="bg-[#1c3220] text-white shadow-sm border-b border-[#2d5a32] sticky top-0 z-20 print:hidden">
-          <div className="px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <header className="bg-[#1c3220] text-white shadow-sm border-b border-[#2d5a32] sticky top-0 z-20 safe-top print:hidden">
+          <div className="px-3 sm:px-6 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-3">
             {/* Botão Menu Mobile + Botão Expandir/Recolher Desktop */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="md:hidden p-2 rounded-xl bg-[#142618] border border-[#2d5a32] text-emerald-200 hover:text-white cursor-pointer"
+                className="md:hidden p-2 min-w-[42px] min-h-[42px] flex items-center justify-center rounded-xl bg-[#142618] border border-[#2d5a32] text-emerald-200 hover:text-white cursor-pointer shrink-0"
                 aria-label="Abrir menu"
               >
-                <Menu className="w-5 h-5" />
+                <Menu className="w-5 h-5" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={() => setSidebarOpen((prev) => !prev)}
-                className="hidden md:flex items-center justify-center p-2 rounded-xl bg-[#142618] hover:bg-[#244528] border border-[#2d5a32] text-emerald-200 hover:text-white transition cursor-pointer"
+                className="hidden md:flex items-center justify-center p-2 rounded-xl bg-[#142618] hover:bg-[#244528] border border-[#2d5a32] text-emerald-200 hover:text-white transition cursor-pointer shrink-0"
                 title={sidebarOpen ? 'Recolher menu lateral' : 'Expandir menu lateral'}
                 aria-label={sidebarOpen ? 'Recolher menu lateral' : 'Expandir menu lateral'}
               >
-                <Menu className="w-5 h-5" />
+                <Menu className="w-5 h-5" aria-hidden="true" />
               </button>
-              <div className="md:hidden">
+              <div className="md:hidden shrink-0">
                 <VosLogo variant="header" onDarkBg={true} size="sm" />
               </div>
-              <div className="hidden md:block text-xs text-emerald-200/90 font-semibold">
+              <div className="hidden md:block text-xs text-emerald-200/90 font-semibold truncate">
                 VOS CONDO • Sistema de Gestão
               </div>
             </div>
 
-            {/* Right Section: Role Switcher + Dados & Banco + User / Logout */}
-            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+            {/* Right Section: Role Switcher (sm+) + Dados & Banco + User / Logout */}
+            <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
               {onSwitchRole && (
-                <div className="flex items-center bg-[#142618] border border-[#2d5a32] p-1 rounded-xl text-[11px]">
+                <div className="hidden sm:flex items-center bg-[#142618] border border-[#2d5a32] p-1 rounded-xl text-[11px]">
                   <button
                     type="button"
                     onClick={() => onSwitchRole('vos_adm')}
@@ -492,21 +507,23 @@ export const Header: React.FC<HeaderProps> = ({
 
               {role === 'vos_adm' && (
                 <button
+                  type="button"
                   onClick={() => setShowDataModal(true)}
-                  className="px-3 py-1.5 bg-[#142618] hover:bg-[#203c26] text-emerald-200 border border-[#2d5a32] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  className="px-2.5 sm:px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 bg-[#142618] hover:bg-[#203c26] text-emerald-200 border border-[#2d5a32] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
                   title="Gerenciar Dados do Sistema"
+                  aria-label="Gerenciar Dados do Sistema"
                 >
-                  <Database className="w-3.5 h-3.5 text-emerald-400" />
+                  <Database className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-emerald-400" aria-hidden="true" />
                   <span className="hidden sm:inline">Dados & Banco</span>
                 </button>
               )}
 
-              <div className="flex items-center gap-2.5 bg-[#142618] border border-[#2d5a32] px-3 py-1.5 rounded-xl">
-                <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2.5 bg-[#142618] border border-[#2d5a32] px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl">
+                <div className="hidden sm:flex items-center gap-2">
                   <span className="p-1 bg-emerald-950 text-amber-400 rounded-lg">
-                    <UserCheck className="w-4 h-4" />
+                    <UserCheck className="w-4 h-4" aria-hidden="true" />
                   </span>
-                  <div className="text-left hidden sm:block">
+                  <div className="text-left">
                     <span className="block text-[10px] text-amber-400 font-bold uppercase tracking-wider">
                       {role === 'vos_adm' ? 'Perfil: VOS Adm' : role === 'sindico' ? 'Perfil: Síndico' : 'Perfil: Morador'}
                     </span>
@@ -517,41 +534,215 @@ export const Header: React.FC<HeaderProps> = ({
                 </div>
                 {onLogout && (
                   <button
+                    type="button"
                     onClick={onLogout}
-                    className="px-2.5 py-1 bg-emerald-950 hover:bg-rose-950/80 text-emerald-300 hover:text-rose-200 border border-emerald-800/60 hover:border-rose-700/60 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                    className="px-2.5 py-1.5 sm:py-1 min-h-[36px] sm:min-h-0 bg-emerald-950 hover:bg-rose-950/80 text-emerald-300 hover:text-rose-200 border border-emerald-800/60 hover:border-rose-700/60 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
                     title="Sair e Bloquear Tela"
+                    aria-label="Sair e Bloquear Tela"
                   >
-                    <LogOut className="w-3.5 h-3.5" />
+                    <LogOut className="w-4 h-4 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
                     <span className="hidden sm:inline">Bloquear</span>
                   </button>
                 )}
               </div>
             </div>
           </div>
+
+          {/* Sub-barra mobile do Simulador de Perfis (somente VOS Adm em telas < 640px) */}
+          {onSwitchRole && (
+            <div className="sm:hidden px-3 pb-2 pt-0.5 flex items-center gap-1 border-t border-[#244528]/60">
+              <div className="grid grid-cols-3 gap-1 w-full bg-[#142618] border border-[#2d5a32] p-1 rounded-xl text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => onSwitchRole('vos_adm')}
+                  className={`py-1.5 rounded-lg font-bold transition cursor-pointer text-center ${
+                    role === 'vos_adm' ? 'bg-amber-500 text-slate-950' : 'text-emerald-200'
+                  }`}
+                >
+                  VOS Adm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSwitchRole('sindico')}
+                  className={`py-1.5 rounded-lg font-bold transition cursor-pointer text-center ${
+                    role === 'sindico' ? 'bg-amber-500 text-slate-950' : 'text-emerald-200'
+                  }`}
+                >
+                  Síndico
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSwitchRole('morador')}
+                  className={`py-1.5 rounded-lg font-bold transition cursor-pointer text-center ${
+                    role === 'morador' ? 'bg-amber-500 text-slate-950' : 'text-emerald-200'
+                  }`}
+                >
+                  Morador
+                </button>
+              </div>
+            </div>
+          )}
         </header>
 
         {/* CONTEÚDO PRINCIPAL E FOOTER */}
         {children}
       </div>
 
+      {/* BARRA DE NAVEGAÇÃO INFERIOR MOBILE (< 768px) */}
+      <nav
+        aria-label="Navegação rápida mobile"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#142618]/95 backdrop-blur-md border-t border-[#2d5a32] text-emerald-100 shadow-[0_-4px_20px_rgba(0,0,0,0.25)] safe-bottom print:hidden"
+      >
+        <div className={`grid ${role === 'morador' ? 'grid-cols-3' : 'grid-cols-4'} gap-1 px-2 pt-1.5`}>
+          {role === 'vos_adm' && (
+            <>
+              <button
+                type="button"
+                onClick={() => handleSelectNav('crm', 'orcamentos')}
+                aria-current={activeTab === 'crm' ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold transition cursor-pointer ${
+                  activeTab === 'crm' ? 'bg-[#2d5a32] text-white' : 'text-emerald-200/80 hover:text-white'
+                }`}
+              >
+                <Calculator className="w-4 h-4 mb-0.5" aria-hidden="true" />
+                <span>Vendas</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectNav('erp', 'cadastro')}
+                aria-current={activeTab === 'erp' ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold transition cursor-pointer ${
+                  activeTab === 'erp' ? 'bg-[#2d5a32] text-white' : 'text-emerald-200/80 hover:text-white'
+                }`}
+              >
+                <Building2 className="w-4 h-4 mb-0.5" aria-hidden="true" />
+                <span>Operação</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectNav('treasury', 'saude')}
+                aria-current={activeTab === 'treasury' ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold transition cursor-pointer ${
+                  activeTab === 'treasury' ? 'bg-[#2d5a32] text-white' : 'text-emerald-200/80 hover:text-white'
+                }`}
+              >
+                <ShieldCheck className="w-4 h-4 mb-0.5" aria-hidden="true" />
+                <span>Saúde</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="flex flex-col items-center justify-center py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold text-emerald-200/80 hover:text-white transition cursor-pointer"
+              >
+                <Menu className="w-4 h-4 mb-0.5" aria-hidden="true" />
+                <span>Menu</span>
+              </button>
+            </>
+          )}
+
+          {role === 'sindico' && (
+            <>
+              <button
+                type="button"
+                onClick={() => handleSelectNav('erp', 'chatbot')}
+                aria-current={subTab === 'chatbot' ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold transition cursor-pointer ${
+                  subTab === 'chatbot' ? 'bg-[#2d5a32] text-white' : 'text-emerald-200/80 hover:text-white'
+                }`}
+              >
+                <Bot className="w-4 h-4 mb-0.5" aria-hidden="true" />
+                <span>Chatbot</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectNav('erp', 'vagas')}
+                aria-current={subTab === 'vagas' ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold transition cursor-pointer ${
+                  subTab === 'vagas' ? 'bg-[#2d5a32] text-white' : 'text-emerald-200/80 hover:text-white'
+                }`}
+              >
+                <Car className="w-4 h-4 mb-0.5" aria-hidden="true" />
+                <span>Vagas</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectNav('erp', 'fornecedores')}
+                aria-current={subTab === 'fornecedores' ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold transition cursor-pointer ${
+                  subTab === 'fornecedores' ? 'bg-[#2d5a32] text-white' : 'text-emerald-200/80 hover:text-white'
+                }`}
+              >
+                <Users className="w-4 h-4 mb-0.5" aria-hidden="true" />
+                <span>Forneced.</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="flex flex-col items-center justify-center py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold text-emerald-200/80 hover:text-white transition cursor-pointer"
+              >
+                <Menu className="w-4 h-4 mb-0.5" aria-hidden="true" />
+                <span>Menu</span>
+              </button>
+            </>
+          )}
+
+          {role === 'morador' && (
+            <>
+              <button
+                type="button"
+                onClick={() => handleSelectNav('erp', 'vagas')}
+                aria-current={subTab === 'vagas' ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold transition cursor-pointer ${
+                  subTab === 'vagas' ? 'bg-[#2d5a32] text-white' : 'text-emerald-200/80 hover:text-white'
+                }`}
+              >
+                <Car className="w-4 h-4 mb-0.5" aria-hidden="true" />
+                <span>Vagas</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectNav('erp', 'chatbot')}
+                aria-current={subTab === 'chatbot' ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold transition cursor-pointer ${
+                  subTab === 'chatbot' ? 'bg-[#2d5a32] text-white' : 'text-emerald-200/80 hover:text-white'
+                }`}
+              >
+                <Bot className="w-4 h-4 mb-0.5" aria-hidden="true" />
+                <span>Chatbot</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="flex flex-col items-center justify-center py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold text-emerald-200/80 hover:text-white transition cursor-pointer"
+              >
+                <Menu className="w-4 h-4 mb-0.5" aria-hidden="true" />
+                <span>Menu</span>
+              </button>
+            </>
+          )}
+        </div>
+      </nav>
+
       {/* Modal de Gerenciamento de Banco de Dados e Limpeza */}
       {showDataModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 text-slate-800 shadow-2xl border border-slate-200 animate-in fade-in zoom-in duration-150">
+        <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-6 text-slate-800 shadow-2xl border border-slate-200 animate-in fade-in zoom-in duration-150">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
               <div className="flex items-center gap-2.5">
                 <span className="p-2 bg-emerald-100 text-emerald-800 rounded-xl">
                   <Database className="w-5 h-5" />
                 </span>
                 <div>
-                  <h3 className="font-bold text-slate-900 text-lg">Gerenciador de Dados</h3>
+                  <h3 className="font-bold text-slate-900 text-base sm:text-lg">Gerenciador de Dados</h3>
                   <p className="text-xs text-slate-500">Nuvem Firestore (Firebase) e Backup Local</p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => !isProcessing && setShowDataModal(false)}
                 disabled={isProcessing}
-                className="text-slate-400 hover:text-slate-600 font-bold p-1 rounded-lg text-lg cursor-pointer disabled:opacity-50"
+                aria-label="Fechar modal"
+                className="text-slate-400 hover:text-slate-600 font-bold p-2 min-w-[40px] min-h-[40px] rounded-lg text-lg cursor-pointer disabled:opacity-50"
               >
                 ✕
               </button>
@@ -563,10 +754,10 @@ export const Header: React.FC<HeaderProps> = ({
               </p>
 
               <div className="space-y-3 pt-2">
-                <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl flex items-start justify-between gap-3">
+                <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div>
                     <h4 className="text-xs font-bold text-rose-900 flex items-center gap-1.5">
-                      <Trash2 className="w-4 h-4 text-rose-600" />
+                      <Trash2 className="w-4 h-4 text-rose-600 shrink-0" />
                       Limpar Dados de Teste (Base Zera)
                     </h4>
                     <p className="text-[11px] text-rose-700/80 mt-1">
@@ -574,18 +765,19 @@ export const Header: React.FC<HeaderProps> = ({
                     </p>
                   </div>
                   <button
+                    type="button"
                     onClick={handleExecuteClear}
                     disabled={isProcessing}
-                    className="px-3 py-2 bg-rose-600 hover:bg-rose-700 disabled:bg-rose-400 text-white rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer shadow-xs flex items-center gap-1.5"
+                    className="w-full sm:w-auto px-3 py-2.5 sm:py-2 bg-rose-600 hover:bg-rose-700 disabled:bg-rose-400 text-white rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer shadow-xs flex items-center justify-center gap-1.5"
                   >
                     {isProcessing ? 'Aguarde...' : 'Limpar Dados'}
                   </button>
                 </div>
 
-                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start justify-between gap-3">
+                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div>
                     <h4 className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
-                      <RotateCcw className="w-4 h-4 text-emerald-600" />
+                      <RotateCcw className="w-4 h-4 text-emerald-600 shrink-0" />
                       Restaurar Dados Exemplo
                     </h4>
                     <p className="text-[11px] text-emerald-700/80 mt-1">
@@ -593,9 +785,10 @@ export const Header: React.FC<HeaderProps> = ({
                     </p>
                   </div>
                   <button
+                    type="button"
                     onClick={handleExecuteReset}
                     disabled={isProcessing}
-                    className="px-3 py-2 bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-400 text-white rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer shadow-xs flex items-center gap-1.5"
+                    className="w-full sm:w-auto px-3 py-2.5 sm:py-2 bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-400 text-white rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer shadow-xs flex items-center justify-center gap-1.5"
                   >
                     {isProcessing ? 'Aguarde...' : 'Restaurar Exemplo'}
                   </button>
@@ -605,9 +798,10 @@ export const Header: React.FC<HeaderProps> = ({
 
             <div className="mt-6 pt-4 border-t border-slate-100 flex justify-end">
               <button
+                type="button"
                 onClick={() => !isProcessing && setShowDataModal(false)}
                 disabled={isProcessing}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
+                className="w-full sm:w-auto px-4 py-2.5 sm:py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
               >
                 Fechar
               </button>

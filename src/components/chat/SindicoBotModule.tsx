@@ -895,7 +895,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                       Passo {passoReclamacao} de 4
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                     {[
                       { num: 1, label: '1. Mensagem' },
                       { num: 2, label: '2. Destino' },
@@ -906,7 +906,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                         key={p.num}
                         type="button"
                         onClick={() => setPassoReclamacao(p.num as 1 | 2 | 3 | 4)}
-                        className={`py-1.5 px-1 rounded-lg text-[10px] font-bold text-center transition cursor-pointer border ${
+                        className={`py-2 sm:py-1.5 px-2 sm:px-1 rounded-lg text-[11px] sm:text-[10px] font-bold text-center transition cursor-pointer border ${
                           passoReclamacao === p.num
                             ? 'bg-[#2d5a32] text-white border-[#1c3220] shadow-xs'
                             : passoReclamacao > p.num
@@ -1002,7 +1002,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                       </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
                         <label className="text-xs font-bold text-slate-700 block mb-1">Bloco de Destino *</label>
                         <input
@@ -1026,7 +1026,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                     </div>
 
                     {isSindicoOrAdm ? (
-                      <div className="grid grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div>
                           <label className="text-xs font-bold text-slate-700 block mb-1">Nome do Destinatário</label>
                           <input

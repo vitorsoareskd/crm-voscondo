@@ -438,7 +438,7 @@ export const FornecedoresSection: React.FC<FornecedoresSectionProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-bold mb-1 text-slate-700">CNPJ</label>
                 <input
@@ -551,7 +551,7 @@ export const FornecedoresSection: React.FC<FornecedoresSectionProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-bold mb-1 text-slate-700">Telefone de Contato</label>
                 <input
@@ -576,7 +576,7 @@ export const FornecedoresSection: React.FC<FornecedoresSectionProps> = ({
             </div>
 
             {/* Avaliação em Estrelas */}
-            <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
               <div>
                 <label className="block font-bold text-[11px] text-slate-700 mb-1">Qualidade do Serviço</label>
                 <select

@@ -989,7 +989,7 @@ export const ParkingRentalModule: React.FC<ParkingProps> = ({ currentUser, condo
             </div>
             <button
               type="submit"
-              className="bg-[#2d5a32] hover:bg-[#1f4223] text-white font-bold py-2 px-4 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer transition h-[36px] shadow-xs"
+              className="bg-[#2d5a32] hover:bg-[#1f4223] text-white font-bold py-2.5 px-4 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer transition min-h-[42px] shadow-xs"
             >
               <PlusCircle className="w-4 h-4" /> Publicar Vaga
             </button>
@@ -1014,40 +1014,42 @@ export const ParkingRentalModule: React.FC<ParkingProps> = ({ currentUser, condo
               </p>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={irMesAnterior}
-                className="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                className="p-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
                 title="Mês anterior"
+                aria-label="Mês anterior"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={irProximoMes}
-                className="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                className="p-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
                 title="Próximo mês"
+                aria-label="Próximo mês"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
           </div>
 
-          <div className="bg-white border border-slate-300 rounded-2xl p-2.5 grid grid-cols-3 gap-2 items-center shadow-2xs">
-            <div className="px-2.5 py-1 border-r border-slate-200">
+          <div className="bg-white border border-slate-300 rounded-2xl p-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2 items-center shadow-2xs">
+            <div className="px-2.5 py-1.5 sm:py-1 border-b sm:border-b-0 sm:border-r border-slate-200">
               <span className="text-[9px] font-bold uppercase text-slate-400 block">1º Dia (Check-in)</span>
               <span className="text-xs font-bold text-[#1c3220]">
                 {checkInDate ? formatDateBR(checkInDate) : 'Selecionar'}
               </span>
             </div>
-            <div className="px-2.5 py-1 border-r border-slate-200">
+            <div className="px-2.5 py-1.5 sm:py-1 border-b sm:border-b-0 sm:border-r border-slate-200">
               <span className="text-[9px] font-bold uppercase text-slate-400 block">Último Dia (Check-out)</span>
               <span className="text-xs font-bold text-[#1c3220]">
                 {checkOutDate ? formatDateBR(checkOutDate) : checkInDate ? formatDateBR(checkInDate) : 'Selecionar'}
               </span>
             </div>
-            <div className="px-2 py-1 flex items-center justify-between">
+            <div className="px-2.5 sm:px-2 py-1.5 sm:py-1 flex items-center justify-between">
               <div>
                 <span className="text-[9px] font-bold uppercase text-slate-400 block">Período</span>
                 <span className="text-xs font-black text-[#2d5a32]">
@@ -1344,10 +1346,10 @@ export const ParkingRentalModule: React.FC<ParkingProps> = ({ currentUser, condo
 
       {/* MODAL PARA SUBIR PROPOSTA NO SISTEMA (COM SELETOR DE MORADOR DA BASE) */}
       {modalPropostaVaga && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50 overflow-y-auto">
           <form
             onSubmit={enviarPropostaSistema}
-            className="bg-white border border-slate-200 rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-xl"
+            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 max-w-lg w-full max-h-[90dvh] overflow-y-auto space-y-4 shadow-xl"
           >
             <div className="border-b border-slate-100 pb-3">
               <h3 className="text-base font-bold text-[#1c3220]">
