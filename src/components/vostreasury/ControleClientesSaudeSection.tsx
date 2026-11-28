@@ -1120,18 +1120,18 @@ export const ControleClientesSaudeSection: React.FC<Props> = ({ condominios }) =
                   const m = getMetricasCliente(item);
 
                   return (
-                    <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                    <tr
+                      key={item.id}
+                      onClick={() => {
+                        setIsNovoCliente(false);
+                        setModalCliente({ ...item });
+                      }}
+                      title="Clique na linha para editar os dados do cliente"
+                      className="hover:bg-[#f4f7f2] transition-colors cursor-pointer"
+                    >
                       <td className="p-3.5">
-                        <button
-                          type="button"
-                          onClick={() => abrirAbaCliente(item)}
-                          className="text-left group cursor-pointer"
-                        >
-                          <p className="font-bold text-[#1c3220] group-hover:text-[#2d5a32] group-hover:underline">
-                            {item.nomeCliente}
-                          </p>
-                          {item.cnpj && <p className="text-[10px] font-mono text-slate-400">{item.cnpj}</p>}
-                        </button>
+                        <p className="font-bold text-[#1c3220]">{item.nomeCliente}</p>
+                        {item.cnpj && <p className="text-[10px] font-mono text-slate-400">{item.cnpj}</p>}
                       </td>
 
                       <td className="p-3.5 whitespace-nowrap">
@@ -1152,9 +1152,10 @@ export const ControleClientesSaudeSection: React.FC<Props> = ({ condominios }) =
                       <td className="p-3.5 text-center whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() =>
-                            persistirRegistro({ ...item, wppBloqueado: !item.wppBloqueado })
-                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            persistirRegistro({ ...item, wppBloqueado: !item.wppBloqueado });
+                          }}
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border cursor-pointer transition ${
                             m.estaTravado
                               ? 'bg-rose-100 text-rose-800 border-rose-300 hover:bg-rose-200'
@@ -1184,7 +1185,7 @@ export const ControleClientesSaudeSection: React.FC<Props> = ({ condominios }) =
                         {formatarMoeda(m.totalMensalCliente)}
                       </td>
 
-                      <td className="p-3.5 text-right whitespace-nowrap">
+                      <td className="p-3.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
@@ -1192,18 +1193,6 @@ export const ControleClientesSaudeSection: React.FC<Props> = ({ condominios }) =
                             className="px-3 py-1.5 rounded-xl bg-[#1c3220] hover:bg-[#2d5a32] text-white font-bold text-[11px] cursor-pointer transition"
                           >
                             Abrir Cliente
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsNovoCliente(false);
-                              setModalCliente({ ...item });
-                            }}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-[#2d5a32] hover:bg-emerald-50 cursor-pointer"
-                            title="Editar dados"
-                            aria-label="Editar cliente"
-                          >
-                            <Edit3 className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
