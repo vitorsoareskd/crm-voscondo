@@ -599,39 +599,80 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
                 </div>
 
                 {/* Adicional WhatsApp API (R$ 49,90/mês) + Quantidade de Tokens (100 msgs • R$ 7,50 cada) */}
-                <div className="bg-[#f4f7f2] border border-emerald-200/90 rounded-xl p-3 grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={incluirWpp}
-                      onChange={(e) => setIncluirWpp(e.target.checked)}
-                      className="mt-0.5 w-4 h-4 accent-[#2d5a32] rounded cursor-pointer shrink-0"
-                    />
-                    <div>
-                      <span className="block font-bold text-[#1c3220]">Incluir Plano WhatsApp API</span>
-                      <span className="text-[11px] font-mono font-bold text-[#2d5a32]">+ R$ 49,90 / mês</span>
-                    </div>
-                  </label>
-
-                  <div>
-                    <label className="block font-bold text-[#1c3220] mb-1">
-                      Qtd. de Tokens Wpp <span className="font-normal text-slate-500">(100 msgs • R$ 7,50)</span>
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      placeholder="Ex: 5"
-                      value={qtdTokensWpp}
-                      onChange={(e) => setQtdTokensWpp(e.target.value)}
-                      className="w-full px-3 py-1.5 bg-white rounded-lg border border-slate-300 focus:ring-2 focus:ring-[#2d5a32] font-mono font-bold text-slate-900"
-                    />
-                    {numTokensWpp > 0 && (
-                      <span className="block text-[10px] font-bold text-[#2d5a32] mt-1 font-mono">
-                        {numTokensWpp * 100} msgs • +{formatarMoeda(valorTokensWpp)}
+                <div className="bg-[#f4f7f2] border border-emerald-200 rounded-xl p-3 space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-stretch">
+                    {/* Coluna 1: Toggle Plano WhatsApp API */}
+                    <label
+                      className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border cursor-pointer select-none transition-all ${
+                        incluirWpp
+                          ? 'bg-emerald-50 border-[#2d5a32] shadow-2xs'
+                          : 'bg-white border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={incluirWpp}
+                          onChange={(e) => setIncluirWpp(e.target.checked)}
+                          className="w-4 h-4 accent-[#2d5a32] rounded cursor-pointer shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <span className="block font-bold text-[#1c3220] text-xs leading-tight truncate">
+                            Plano WhatsApp API
+                          </span>
+                          <span className="block text-[10px] text-slate-500 leading-tight mt-0.5">
+                            Chatbot oficial do síndico
+                          </span>
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-mono font-black text-[11px] text-[#2d5a32] bg-[#e8f0e6] px-2 py-0.5 rounded-md">
+                        +R$ 49,90
                       </span>
-                    )}
+                    </label>
+
+                    {/* Coluna 2: Quantidade de Tokens */}
+                    <div className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200">
+                      <div className="min-w-0">
+                        <label
+                          htmlFor="simulador-tokens-wpp"
+                          className="block font-bold text-[#1c3220] text-xs leading-tight"
+                        >
+                          Tokens Wpp
+                        </label>
+                        <span className="block text-[10px] text-slate-500 leading-tight mt-0.5">
+                          100 msgs • R$ 7,50/un
+                        </span>
+                      </div>
+                      <input
+                        id="simulador-tokens-wpp"
+                        type="number"
+                        min="0"
+                        step="1"
+                        placeholder="0"
+                        value={qtdTokensWpp}
+                        onChange={(e) => setQtdTokensWpp(e.target.value)}
+                        className="w-20 px-2.5 py-1.5 bg-[#f8faf6] rounded-lg border border-slate-300 focus:ring-2 focus:ring-[#2d5a32] font-mono font-bold text-center text-slate-900 shrink-0"
+                      />
+                    </div>
                   </div>
+
+                  {(incluirWpp || numTokensWpp > 0) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#e8f0e6] text-[11px] font-semibold text-[#1c3220]">
+                      <span>
+                        {[
+                          incluirWpp ? 'Plano Wpp (R$ 49,90)' : '',
+                          numTokensWpp > 0
+                            ? `${numTokensWpp} ${numTokensWpp === 1 ? 'token' : 'tokens'} (${numTokensWpp * 100} msgs • ${formatarMoeda(valorTokensWpp)})`
+                            : ''
+                        ]
+                          .filter(Boolean)
+                          .join(' + ')}
+                      </span>
+                      <span className="font-mono font-black text-[#2d5a32]">
+                        Total adicional: +{formatarMoeda(totalAdicionaisWpp)}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="border-t border-slate-100 pt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
