@@ -162,6 +162,35 @@ export const CondominioModal: React.FC<CondominioModalProps> = ({ condominio, al
   const [plano, setPlano] = useState<Plano>(condominio?.plano || 'Vos 360');
   const [fatorAjuste, setFatorAjuste] = useState<number>(condominio?.fatorAjuste || 1.0);
 
+  // Carrega status do WhatsApp API e Tokens contratados (do condomínio ou da aba Saúde VOS > Controle)
+  const controleSalvoLocal = (() => {
+    try {
+      const raw = localStorage.getItem('vos_controle_clientes_saude');
+      if (raw && condominio?.id) {
+        const lista = JSON.parse(raw);
+        if (Array.isArray(lista)) {
+          return lista.find((r: any) => r.condominioId === condominio.id || r.id === `CTRL-${condominio.id}`) || null;
+        }
+      }
+    } catch {}
+    return null;
+  })();
+
+  const [possuiWpp, setPossuiWpp] = useState<boolean>(
+    condominio?.possuiWpp !== undefined ? Boolean(condominio.possuiWpp) : Boolean(controleSalvoLocal?.wppAtivo)
+  );
+  const [tokensContratados, setTokensContratados] = useState<number>(
+    condominio?.tokensContratados !== undefined
+      ? Number(condominio.tokensContratados) || 0
+      : Number(controleSalvoLocal?.tokensComprados) || 0
+  );
+
+  const calcPacotePreview = calcularMensalidade(Math.max(1, Number(unidades) || 1), complexidade, plano, Number(fatorAjuste) || 1);
+  const valorPlanoBase = calcPacotePreview.valorFinal;
+  const valorAdicionalWpp = possuiWpp ? 49.9 : 0;
+  const valorTokensPacote = Math.max(0, Number(tokensContratados) || 0) * 7.5;
+  const valorFinalPacote = valorPlanoBase + valorAdicionalWpp + valorTokensPacote;
+
   const saude = calcularSaudeCondominio(
     livreCaixa,
     fundoObras,
@@ -211,7 +240,9 @@ export const CondominioModal: React.FC<CondominioModalProps> = ({ condominio, al
       complexidade,
       plano,
       fatorAjuste: Number(fatorAjuste),
-      mensalidadeCalculada: calcMensalidade.valorFinal,
+      mensalidadeCalculada: valorFinalPacote,
+      possuiWpp,
+      tokensContratados: Math.max(0, Number(tokensContratados) || 0),
       livreCaixa: Number(livreCaixa),
       fundoObras: Number(fundoObras),
       fundoPintura: Number(fundoPintura),
@@ -252,32 +283,100 @@ export const CondominioModal: React.FC<CondominioModalProps> = ({ condominio, al
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 sm:p-6 overflow-y-auto space-y-6 text-xs text-slate-800 bg-[#e9efe7]">
-          {allCondominios.length > 0 && (
-            <div className="vos-flyer-offwhite p-4 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="font-bold text-[#1c3220] flex items-center gap-1.5 text-xs">
-                  <Building className="w-4 h-4 text-[#2d5a32]" />
-                  <span>Puxar / Importar Dados do CRM (Item Finalizado por ID):</span>
-                </label>
-                {importMessage && (
-                  <span className="text-[11px] font-bold text-emerald-800 bg-emerald-200 px-2.5 py-0.5 rounded-full">
-                    {importMessage}
-                  </span>
-                )}
+          {/* PRIMEIRO ITEM NO TOPO: RESUMO DO PLANO, WHATSAPP API, TOKENS E VALOR FINAL DO PACOTE */}
+          <div className="bg-[#142618] text-white p-4 sm:p-5 rounded-2xl border border-[#2d5a32] shadow-md space-y-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-800/70 pb-3">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-300 block">
+                  Pacote Contratado do Condomínio
+                </span>
+                <h4 className="text-sm sm:text-base font-black text-white">
+                  Plano, WhatsApp API & Tokens
+                </h4>
               </div>
-              <select
-                onChange={(e) => handlePuxarDadosCrm(e.target.value)}
-                className="w-full p-2 rounded-lg border border-slate-300 font-semibold text-[#1c3220] bg-white text-xs focus:ring-2 focus:ring-[#2d5a32]"
-              >
-                <option value="">-- Selecione o ID do Condomínio para auto-preencher do CRM --</option>
-                {allCondominios.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    [{c.id}] {c.nome} ({c.status}) • {c.plano} • R$ {c.mensalidadeCalculada ? c.mensalidadeCalculada.toFixed(2) : '0.00'}/mês
-                  </option>
-                ))}
-              </select>
+              <div className="sm:text-right bg-[#1c3220] border border-emerald-700/60 px-4 py-2 rounded-xl">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block">
+                  Valor Final do Pacote
+                </span>
+                <span className="text-xl sm:text-2xl font-black font-mono text-amber-300">
+                  {formatarMoeda(valorFinalPacote)}
+                </span>
+                <span className="text-[10px] text-emerald-200/80 ml-1">/mês</span>
+              </div>
             </div>
-          )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
+              {/* 1. Plano do Condomínio */}
+              <div className="bg-[#1c3220] border border-emerald-800/70 rounded-xl p-3 space-y-1.5">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                  Plano do Condomínio
+                </label>
+                <select
+                  value={plano}
+                  onChange={(e) => setPlano(e.target.value as Plano)}
+                  className="w-full px-2.5 py-1.5 bg-[#122215] border border-emerald-700/70 rounded-lg font-bold text-white text-xs focus:ring-2 focus:ring-amber-400 outline-hidden"
+                >
+                  <option value="Vos Essencial">Vos Essencial</option>
+                  <option value="Vos Pulse">Vos Pulse</option>
+                  <option value="Vos 360">Vos 360</option>
+                  <option value="Vos Starter">Vos Starter</option>
+                </select>
+                <span className="block text-[11px] font-mono text-emerald-200">
+                  Plano: <strong>{formatarMoeda(valorPlanoBase)}</strong>
+                </span>
+              </div>
+
+              {/* 2. Possui WhatsApp API */}
+              <label className="bg-[#1c3220] border border-emerald-800/70 rounded-xl p-3 flex flex-col justify-between cursor-pointer select-none">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                  Possui WhatsApp API?
+                </span>
+                <div className="flex items-center justify-between gap-2 pt-1.5">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={possuiWpp}
+                      onChange={(e) => setPossuiWpp(e.target.checked)}
+                      className="w-4 h-4 accent-amber-400 rounded cursor-pointer"
+                    />
+                    <span className="font-bold text-sm text-white">
+                      {possuiWpp ? 'Sim (Ativo)' : 'Não'}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[11px] font-bold text-amber-300">
+                    {possuiWpp ? '+R$ 49,90' : 'R$ 0,00'}
+                  </span>
+                </div>
+                <span className="text-[10px] text-emerald-200/70 mt-1">
+                  Adicional mensal R$ 49,90
+                </span>
+              </label>
+
+              {/* 3. Tokens Contratados */}
+              <div className="bg-[#1c3220] border border-emerald-800/70 rounded-xl p-3 space-y-1.5">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                  Tokens Contratados (100 msgs)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={tokensContratados === 0 ? '' : tokensContratados}
+                    onChange={(e) => setTokensContratados(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                    placeholder="0"
+                    className="w-20 px-2.5 py-1.5 bg-[#122215] border border-emerald-700/70 rounded-lg font-mono font-bold text-center text-white text-xs focus:ring-2 focus:ring-amber-400 outline-hidden"
+                  />
+                  <span className="text-[11px] font-mono text-amber-300 font-bold">
+                    +{formatarMoeda(valorTokensPacote)}
+                  </span>
+                </div>
+                <span className="block text-[10px] text-emerald-200/70">
+                  {tokensContratados * 100} mensagens • R$ 7,50/token
+                </span>
+              </div>
+            </div>
+          </div>
 
           {/* BLOCO 1 (FLYER BRANCO): Dados Cadastrais & Responsáveis */}
           <div className="vos-flyer-white p-5 space-y-3">

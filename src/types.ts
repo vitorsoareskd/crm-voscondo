@@ -76,6 +76,8 @@ export interface Condominio {
   plano: Plano;
   fatorAjuste: number; // e.g. 1.0 (default), 0.9 (10% desconto), 1.1 (10% acréscimo)
   mensalidadeCalculada: number;
+  possuiWpp?: boolean;
+  tokensContratados?: number;
   horasEstimadasMes?: number; // Para análise de rentabilidade
 
   // Saúde Financeira (ERP)

@@ -267,47 +267,6 @@ export const ERPModule: React.FC<ERPModuleProps> = ({
             </div>
           </div>
 
-          {/* Quick Pull / Sync CRM Finalized Items by ID */}
-          <div className="bg-[#e8f0e6] p-4 rounded-2xl border border-[#2d5a32]/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xs">
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-[#2d5a32] text-white rounded-xl shadow-xs">
-                <FileSpreadsheet className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-bold text-[#1c3220] text-xs uppercase tracking-wider">
-                  Puxar Dados de Item Finalizado no CRM por ID (Bloco 2)
-                </h3>
-                <p className="text-[11px] text-slate-600">
-                  Selecione o ID de um condomínio finalizado para carregar/editar seu perfil completo com as mensalidades e dados precificados
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 w-full md:w-auto">
-              <select
-                onChange={(e) => {
-                  const selectedId = e.target.value;
-                  if (selectedId) {
-                    const condo = condominios.find((c) => c.id === selectedId);
-                    if (condo) {
-                      setEditingCondo(condo);
-                    }
-                  }
-                }}
-                className="p-2.5 rounded-xl border border-slate-300 text-xs bg-white font-semibold text-slate-800 focus:ring-2 focus:ring-[#2d5a32] shadow-2xs w-full md:w-80"
-              >
-                <option value="">-- Puxar Perfil por ID do Condomínio --</option>
-                {[...condominios]
-                  .sort((a, b) => (a.id || '').localeCompare(b.id || '', undefined, { numeric: true, sensitivity: 'base' }))
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      [{c.id}] {c.nome} ({c.status})
-                    </option>
-                  ))}
-              </select>
-            </div>
-          </div>
-
           {/* Search and Filters */}
           <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 text-xs">
             <div className="relative w-full sm:flex-1 sm:min-w-[240px]">
@@ -365,7 +324,12 @@ export const ERPModule: React.FC<ERPModuleProps> = ({
                     );
 
                     return (
-                      <tr key={c.id} className="hover:bg-slate-50 transition-colors">
+                      <tr
+                        key={c.id}
+                        onClick={() => setEditingCondo(c)}
+                        title="Clique na linha para abrir o Editar Perfil"
+                        className="hover:bg-[#f4f7f2] transition-colors cursor-pointer"
+                      >
                         <td className="p-3">
                           <span className="font-mono text-[10px] text-slate-400 font-bold block">{c.id}</span>
                           <span className="font-bold text-slate-900 text-sm">{c.nome}</span>
@@ -400,8 +364,12 @@ export const ERPModule: React.FC<ERPModuleProps> = ({
                                 {revealedPasswords[c.id] ? c.senhaBanco : '••••••••'}
                               </span>
                               <button
-                                onClick={() => togglePassword(c.id)}
-                                className="text-slate-400 hover:text-emerald-700 p-0.5"
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  togglePassword(c.id);
+                                }}
+                                className="text-slate-400 hover:text-emerald-700 p-0.5 cursor-pointer"
                               >
                                 {revealedPasswords[c.id] ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                               </button>
@@ -435,18 +403,12 @@ export const ERPModule: React.FC<ERPModuleProps> = ({
                         <td className="p-3 font-mono font-bold text-[#2d5a32]">
                           {formatarMoeda(saude.saldoTotal)}
                         </td>
-                        <td className="p-3 text-right space-x-1">
+                        <td className="p-3 text-right space-x-1" onClick={(e) => e.stopPropagation()}>
                           <button
-                            onClick={() => setEditingCondo(c)}
-                            title="Editar Perfil Completo"
-                            className="p-1.5 bg-slate-100 hover:bg-[#2d5a32] hover:text-white rounded-lg text-slate-700 transition-colors"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                          <button
+                            type="button"
                             onClick={() => handleDeleteCondo(c.id)}
                             title="Remover"
-                            className="p-1.5 bg-slate-100 hover:bg-red-600 hover:text-white rounded-lg text-slate-700 transition-colors"
+                            className="p-1.5 bg-slate-100 hover:bg-red-600 hover:text-white rounded-lg text-slate-700 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
