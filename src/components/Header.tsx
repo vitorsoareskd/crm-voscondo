@@ -390,7 +390,7 @@ export const Header: React.FC<HeaderProps> = ({
                 }`}
               >
                 <Users className="w-3.5 h-3.5 shrink-0" />
-                <span>Controle de Clientes</span>
+                <span>Controle</span>
               </button>
             </div>
           )}

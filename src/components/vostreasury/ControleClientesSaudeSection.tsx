@@ -340,7 +340,7 @@ export const ControleClientesSaudeSection: React.FC<Props> = ({ condominios }) =
         <div>
           <h2 className="text-lg font-bold text-[#1c3220] flex items-center gap-2">
             <Users className="w-5 h-5 text-[#2d5a32]" />
-            <span>Controle de Clientes — Planos, WhatsApp & Cobranças</span>
+            <span>Controle — Planos, WhatsApp & Cobranças</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Acompanhe planos cobrados, mensalidades, acessos ao WhatsApp, mensagens enviadas e o histórico de cobranças de cada cliente.
