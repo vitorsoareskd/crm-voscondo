@@ -47,8 +47,14 @@ const DEFAULT_CONFIG: SindicoBotConfig = {
   whatsappSindicoBot: '5541998508290',
   nomeAssistente: 'Bot da Sindicância VOS',
   apiStatus: 'conectado',
-  autoDisparoWpp: true
+  autoDisparoWpp: true,
+  metaPhoneNumberId: '',
+  metaTemplateReclamacao: 'aviso_reclamacao_condominio',
+  metaTemplateIdioma: 'pt_BR'
 };
+
+const WEBHOOK_URL_META =
+  'https://southamerica-east1-vos-condominios.cloudfunctions.net/whatsappWebhook';
 
 export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios = [] }) => {
   const isSindicoOrAdm = currentUser.role === 'vos_adm' || currentUser.role === 'sindico';
@@ -299,12 +305,11 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
     const msg =
       `🤖 *${botConfig.nomeAssistente} — ${condominio}*\n\n` +
       `Olá, *${c.moradorAcusadoNome || 'Morador(a)'}* (${destinoFormatado}), tudo bem?\n\n` +
-      `Estamos entrando em contato de forma amigável pois nossa central recebeu um apontamento referente a *${c.categoria}* destinado à sua unidade:\n` +
+      `Informamos que foi registrada uma reclamação referente à sua unidade (*${c.categoria}*):\n` +
       `💬 _"${c.relato}"_\n` +
       `${c.evidenciaNome ? `📎 *Evidência anexada para análise:* ${c.evidenciaNome}\n` : ''}\n` +
-      `🔍 *Análise da Sindicância:* Informamos que o relato e a evidência enviada passarão por análise cuidadosa da administração/síndico, garantindo sempre o direito de esclarecimento.\n\n` +
-      `🤝 *Lembrete Amigável de Convivência:* Contamos com a sua parceria e compreensão para mantermos a harmonia do nosso condomínio! Lembramos gentilmente que a reincidência no descumprimento das normas do Regimento Interno pode gerar advertências formais ou sanções previstas na convenção.\n\n` +
-      `Caso queira enviar sua versão ou conversar diretamente com o Síndico (${botConfig.whatsappSindicoBot}), basta responder esta mensagem.`;
+      `🔍 *Análise da Sindicância:* O ocorrido será analisado pela administração/sindicância. Caso comprovada a infração conforme o Regimento Interno, a unidade estará sujeita a autuação/penalidades previstas na convenção.\n\n` +
+      `Caso queira enviar sua versão ou esclarecimento diretamente ao Síndico (${botConfig.whatsappSindicoBot}), basta responder esta mensagem.`;
 
     const foneLimpo = (c.moradorAcusadoWhatsapp || botConfig.whatsappSindicoBot).replace(/\D/g, '');
     return `https://wa.me/${foneLimpo}?text=${encodeURIComponent(msg)}`;
@@ -518,15 +523,210 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
     );
   }, [chamados, isSindicoOrAdm, remetenteNome, remetenteUnidade, currentUser, botConfig.condominioId]);
 
+  const [filtroStatusKanban, setFiltroStatusKanban] = useState<'todos' | 'pendentes' | 'com_anexo' | 'resolvidos'>('todos');
+  const [mostrarSimulador, setMostrarSimulador] = useState(false);
+
   const chamadosFiltrados = chamadosVisiveisPerfil.filter((c) => {
     const tipoItem = c.tipo || 'reclamacao';
     if (filtroCentral === 'todos') return true;
     return tipoItem === filtroCentral;
   });
 
+  const aplicarFiltroKanban = (lista: ChamadoBot[]) =>
+    lista.filter((c) => {
+      if (filtroStatusKanban === 'pendentes') return c.status !== 'resolvido';
+      if (filtroStatusKanban === 'resolvidos') return c.status === 'resolvido';
+      if (filtroStatusKanban === 'com_anexo') return Boolean(c.evidenciaUrl || c.evidenciaNome);
+      return true;
+    });
+
+  const chamadosFalarSindico = aplicarFiltroKanban(
+    chamadosVisiveisPerfil.filter((c) => c.tipo === 'falar_sindico' || c.categoria === 'Atendimento Direto c/ Síndico')
+  );
+  const chamadosReclamacoes = aplicarFiltroKanban(
+    chamadosVisiveisPerfil.filter(
+      (c) =>
+        (c.tipo || 'reclamacao') === 'reclamacao' &&
+        c.categoria !== 'Feedback/Sugestão' &&
+        c.categoria !== 'Atendimento Direto c/ Síndico'
+    )
+  );
+  const chamadosFeedbacks = aplicarFiltroKanban(
+    chamadosVisiveisPerfil.filter((c) => c.tipo === 'feedback' || c.categoria === 'Feedback/Sugestão')
+  );
+
   const totalReclamacoes = chamadosVisiveisPerfil.filter((c) => (c.tipo || 'reclamacao') === 'reclamacao').length;
   const totalFeedbacks = chamadosVisiveisPerfil.filter((c) => c.tipo === 'feedback').length;
   const totalFalarSindico = chamadosVisiveisPerfil.filter((c) => c.tipo === 'falar_sindico').length;
+  const totalComAnexo = chamadosVisiveisPerfil.filter((c) => Boolean(c.evidenciaUrl || c.evidenciaNome)).length;
+
+  const isImagemUrl = (url?: string, nome?: string) => {
+    const alvo = `${url || ''} ${nome || ''}`.toLowerCase();
+    return /\.(png|jpe?g|webp|gif|bmp)(\?|$|\s)/.test(alvo) || alvo.startsWith('data:image/');
+  };
+
+  const renderKanbanCard = (c: ChamadoBot) => {
+    const isFeedback = c.tipo === 'feedback' || c.categoria === 'Feedback/Sugestão';
+    const isFalarSindico = c.tipo === 'falar_sindico' || c.categoria === 'Atendimento Direto c/ Síndico';
+    const possuiAnexo = Boolean(c.evidenciaUrl || c.evidenciaNome);
+
+    return (
+      <div
+        key={c.id}
+        className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs hover:shadow-md transition-all space-y-2.5"
+      >
+        {/* Topo: Protocolo, Data e Status */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[10px] font-mono font-black text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">
+              {c.id}
+            </span>
+            <span className="text-[10px] text-slate-400 font-mono truncate">{c.criadoEm}</span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
+                c.status === 'aguardando_sindico'
+                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                  : c.status === 'resolvido'
+                  ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                  : 'bg-blue-100 text-blue-800 border-blue-200'
+              }`}
+            >
+              {c.status === 'aguardando_sindico'
+                ? 'Aguardando'
+                : c.status === 'resolvido'
+                ? 'Resolvido'
+                : 'Notificado'}
+            </span>
+            {isSindicoOrAdm && (
+              <button
+                type="button"
+                onClick={() => removerChamado(c.id)}
+                className="text-slate-400 hover:text-rose-600 p-1 rounded-lg hover:bg-rose-50 cursor-pointer"
+                title="Excluir registro"
+                aria-label="Excluir registro"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Quem enviou */}
+        <div className="bg-[#f4f7f2] rounded-xl p-2.5 border border-slate-200/80 space-y-1">
+          <div className="flex items-center gap-1.5">
+            <User className="w-3.5 h-3.5 text-[#2d5a32] shrink-0" />
+            <span className="text-xs font-bold text-[#1c3220] truncate">
+              {c.reclamanteNome || 'Morador'}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-600 font-medium pl-5">
+            {c.reclamanteUnidade || 'Unidade não identificada'}
+            {c.reclamanteWhatsapp ? ` • ${c.reclamanteWhatsapp}` : ''}
+          </p>
+
+          {/* Destino (somente para Reclamações) */}
+          {!isFeedback && !isFalarSindico && (
+            <div className="pt-1.5 mt-1.5 border-t border-slate-200/80 flex items-center gap-1.5 text-[11px] text-amber-900 font-semibold">
+              <Building2 className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              <span className="truncate">
+                Destino:{' '}
+                {c.blocoDestino || c.numeroDestino
+                  ? `Bloco ${c.blocoDestino || '-'} • Unid. ${c.numeroDestino || '-'}`
+                  : c.unidadeAcusada}
+                {c.moradorAcusadoNome ? ` (${c.moradorAcusadoNome})` : ''}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Mensagem */}
+        <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+          <p className="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">
+            {c.relato}
+          </p>
+        </div>
+
+        {/* Indicador de Anexo */}
+        <div className="space-y-2">
+          {possuiAnexo ? (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-900 min-w-0">
+                  <Paperclip className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span className="truncate">Possui anexo: {c.evidenciaNome || 'Evidência anexada'}</span>
+                </span>
+                {c.evidenciaUrl && (
+                  <a
+                    href={c.evidenciaUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 text-[10px] bg-[#2d5a32] hover:bg-[#1c3220] text-white px-2.5 py-1 rounded-lg font-bold transition"
+                  >
+                    Conferir Anexo
+                  </a>
+                )}
+              </div>
+              {c.evidenciaUrl && isImagemUrl(c.evidenciaUrl, c.evidenciaNome) && (
+                <a href={c.evidenciaUrl} target="_blank" rel="noopener noreferrer" className="block">
+                  <img
+                    src={c.evidenciaUrl}
+                    alt={c.evidenciaNome || 'Evidência anexada'}
+                    className="w-full max-h-36 object-cover rounded-lg border border-emerald-200 hover:opacity-90 transition"
+                  />
+                </a>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-semibold px-1">
+              <Paperclip className="w-3 h-3" />
+              <span>Sem anexo</span>
+            </div>
+          )}
+        </div>
+
+        {/* Ações rápidas */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
+          {!isFeedback && !isFalarSindico && (
+            <a
+              href={gerarMensagemAmigavelWhatsApp(c)}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => marcarNotificadoWpp(c.id)}
+              className="text-[10px] bg-[#2d5a32] hover:bg-[#1f4223] text-white font-bold px-2.5 py-1.5 rounded-lg flex items-center gap-1 transition"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>Avisar Destino</span>
+            </a>
+          )}
+
+          {c.reclamanteWhatsapp && (
+            <a
+              href={gerarLinkRespostaAoMorador(c)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[10px] bg-[#1c3220] hover:bg-[#2d5a32] text-emerald-200 font-bold px-2.5 py-1.5 rounded-lg flex items-center gap-1 transition"
+            >
+              <MessageCircle className="w-3 h-3" />
+              <span>Responder Wpp</span>
+            </a>
+          )}
+
+          {c.status !== 'resolvido' && (
+            <button
+              type="button"
+              onClick={() => marcarComoResolvido(c.id)}
+              className="text-[10px] bg-slate-100 hover:bg-emerald-700 text-slate-700 hover:text-white font-bold px-2.5 py-1.5 rounded-lg flex items-center gap-1 cursor-pointer transition border border-slate-200 ml-auto"
+            >
+              <CheckCircle className="w-3 h-3" />
+              <span>Resolver</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="p-6 bg-white text-slate-900 rounded-2xl shadow-xs border border-slate-200 space-y-6">
@@ -601,11 +801,71 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
           <div className="md:col-span-3 flex items-center gap-2">
             <button
               type="submit"
-              className="w-full bg-[#1c3220] hover:bg-[#2d5a32] text-white font-bold py-2 px-3 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer transition shadow-xs h-[36px]"
+              className="w-full bg-[#1c3220] hover:bg-[#2d5a32] text-white font-bold py-2 px-3 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer transition shadow-xs min-h-[38px]"
             >
               <ShieldCheck className="w-4 h-4 text-emerald-300" />
-              <span>Salvar Número na API</span>
+              <span>Salvar Configuração</span>
             </button>
+          </div>
+
+          {/* Parâmetros Oficiais Meta WhatsApp Cloud API (Webhook Firebase Cloud Functions) */}
+          <div className="md:col-span-12 pt-3 mt-1 border-t border-slate-300/80 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+            <div className="lg:col-span-5">
+              <label className="text-[11px] font-bold text-[#1c3220] flex items-center justify-between mb-1">
+                <span>URL do Webhook (Meta Cloud API)</span>
+                <button
+                  type="button"
+                  onClick={() => copiarTexto(WEBHOOK_URL_META, 'URL do Webhook Meta copiada!')}
+                  className="text-[10px] text-[#2d5a32] hover:underline font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" /> Copiar URL
+                </button>
+              </label>
+              <input
+                type="text"
+                readOnly
+                value={WEBHOOK_URL_META}
+                className="w-full bg-slate-100 border border-slate-300 rounded-xl px-3 py-2 text-[11px] font-mono text-slate-700 select-all cursor-text"
+              />
+            </div>
+
+            <div className="lg:col-span-3">
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                Phone Number ID (Meta)
+              </label>
+              <input
+                type="text"
+                placeholder="Ex: 109283746512345"
+                value={botConfig.metaPhoneNumberId || ''}
+                onChange={(e) => setBotConfig({ ...botConfig, metaPhoneNumberId: e.target.value })}
+                className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono text-slate-900 focus:ring-2 focus:ring-[#2d5a32] outline-hidden"
+              />
+            </div>
+
+            <div className="lg:col-span-2">
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                Template Aviso (Meta)
+              </label>
+              <input
+                type="text"
+                placeholder="aviso_reclamacao_condominio"
+                value={botConfig.metaTemplateReclamacao || 'aviso_reclamacao_condominio'}
+                onChange={(e) => setBotConfig({ ...botConfig, metaTemplateReclamacao: e.target.value })}
+                className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono text-slate-900 focus:ring-2 focus:ring-[#2d5a32] outline-hidden"
+              />
+            </div>
+
+            <div className="lg:col-span-2">
+              <label className="flex items-center gap-2 bg-white border border-slate-300 rounded-xl px-3 py-2 text-[11px] font-bold text-[#1c3220] cursor-pointer min-h-[38px]">
+                <input
+                  type="checkbox"
+                  checked={botConfig.autoDisparoWpp !== false}
+                  onChange={(e) => setBotConfig({ ...botConfig, autoDisparoWpp: e.target.checked })}
+                  className="accent-[#2d5a32] rounded cursor-pointer"
+                />
+                <span className="leading-tight">Auto-notificar reclamado</span>
+              </label>
+            </div>
           </div>
         </form>
 
@@ -649,8 +909,147 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
       </div>
       )}
 
-      {/* ÁREA PRINCIPAL: CHATBOT COM AS 3 OPÇÕES (ESQUERDA) + CENTRAL DO SÍNDICO (DIREITA) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* ========================================================================= */}
+      {/* QUADRO KANBAN EM TEMPO REAL — CAMINHOS SELECIONADOS NO WHATSAPP           */}
+      {/* ========================================================================= */}
+      <div className="space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 pb-3">
+          <div>
+            <h3 className="text-sm sm:text-base font-black text-[#1c3220] flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-[#2d5a32]" />
+              <span>Kanban de Atendimentos do WhatsApp ({chamadosVisiveisPerfil.length})</span>
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Cada caminho escolhido pelo morador no WhatsApp cai automaticamente na coluna correspondente com remetente, mensagem e anexo.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Filtro de Status / Anexos do Kanban */}
+            <div className="flex flex-wrap items-center gap-1 bg-[#f2f5f1] p-1 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setFiltroStatusKanban('todos')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+                  filtroStatusKanban === 'todos' ? 'bg-[#1c3220] text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Todos ({chamadosVisiveisPerfil.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltroStatusKanban('pendentes')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+                  filtroStatusKanban === 'pendentes' ? 'bg-amber-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Pendentes
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltroStatusKanban('com_anexo')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition flex items-center gap-1 ${
+                  filtroStatusKanban === 'com_anexo' ? 'bg-[#2d5a32] text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Paperclip className="w-3 h-3" />
+                <span>Com Anexo ({totalComAnexo})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltroStatusKanban('resolvidos')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+                  filtroStatusKanban === 'resolvidos' ? 'bg-emerald-700 text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Resolvidos
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMostrarSimulador((prev) => !prev)}
+              className="px-3 py-1.5 bg-[#f2f5f1] hover:bg-[#e2ebe0] text-[#1c3220] border border-slate-300 rounded-xl text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition"
+            >
+              <Bot className="w-3.5 h-3.5 text-[#2d5a32]" />
+              <span>{mostrarSimulador ? 'Ocultar Registro Manual / Simulador' : 'Simular / Registrar Manualmente'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 3 COLUNAS DO KANBAN: FALAR COM O SÍNDICO | RECLAMAÇÕES | FEEDBACKS */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+          {/* COLUNA 1: FALAR COM O SÍNDICO */}
+          <div className="bg-[#f4f7f2] rounded-2xl border border-slate-200 overflow-hidden flex flex-col">
+            <div className="bg-[#1c3220] text-white px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Headset className="w-4 h-4 text-emerald-300" />
+                <h4 className="text-xs font-bold uppercase tracking-wider">Falar com o Síndico</h4>
+              </div>
+              <span className="bg-emerald-800 text-emerald-100 text-[11px] font-black px-2.5 py-0.5 rounded-full">
+                {chamadosFalarSindico.length}
+              </span>
+            </div>
+            <div className="p-3 space-y-3 max-h-[620px] overflow-y-auto">
+              {chamadosFalarSindico.length === 0 ? (
+                <div className="p-6 text-center text-[11px] text-slate-400 border border-dashed border-slate-300 rounded-xl bg-white/60">
+                  Nenhuma solicitação direta ao Síndico neste filtro.
+                </div>
+              ) : (
+                chamadosFalarSindico.map(renderKanbanCard)
+              )}
+            </div>
+          </div>
+
+          {/* COLUNA 2: RECLAMAÇÕES */}
+          <div className="bg-amber-50/50 rounded-2xl border border-amber-200/80 overflow-hidden flex flex-col">
+            <div className="bg-amber-600 text-white px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-100" />
+                <h4 className="text-xs font-bold uppercase tracking-wider">Reclamações</h4>
+              </div>
+              <span className="bg-amber-800/80 text-white text-[11px] font-black px-2.5 py-0.5 rounded-full">
+                {chamadosReclamacoes.length}
+              </span>
+            </div>
+            <div className="p-3 space-y-3 max-h-[620px] overflow-y-auto">
+              {chamadosReclamacoes.length === 0 ? (
+                <div className="p-6 text-center text-[11px] text-slate-400 border border-dashed border-amber-300/80 rounded-xl bg-white/70">
+                  Nenhuma reclamação registrada neste filtro.
+                </div>
+              ) : (
+                chamadosReclamacoes.map(renderKanbanCard)
+              )}
+            </div>
+          </div>
+
+          {/* COLUNA 3: FEEDBACKS */}
+          <div className="bg-emerald-50/40 rounded-2xl border border-emerald-200/80 overflow-hidden flex flex-col">
+            <div className="bg-[#2d5a32] text-white px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-emerald-200" />
+                <h4 className="text-xs font-bold uppercase tracking-wider">Feedbacks</h4>
+              </div>
+              <span className="bg-emerald-900/80 text-emerald-100 text-[11px] font-black px-2.5 py-0.5 rounded-full">
+                {chamadosFeedbacks.length}
+              </span>
+            </div>
+            <div className="p-3 space-y-3 max-h-[620px] overflow-y-auto">
+              {chamadosFeedbacks.length === 0 ? (
+                <div className="p-6 text-center text-[11px] text-slate-400 border border-dashed border-emerald-300/80 rounded-xl bg-white/70">
+                  Nenhum feedback recebido neste filtro.
+                </div>
+              ) : (
+                chamadosFeedbacks.map(renderKanbanCard)
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ÁREA OPCIONAL: SIMULADOR / REGISTRO MANUAL + HISTÓRICO EM LISTA */}
+      {mostrarSimulador && (
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start pt-4 border-t border-slate-200">
         {/* ========================================================================= */}
         {/* COLUNA ESQUERDA (5 cols): CHATBOT INTERATIVO (3 OPÇÕES INICIAIS)          */}
         {/* ========================================================================= */}
@@ -687,9 +1086,9 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
 
           <div className="p-4 space-y-4">
             {/* Identificação do Remetente (Morador que está usando o Chat) */}
-            <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold text-[#2d5a32] uppercase tracking-wider block">
+            <div className="bg-white p-2.5 rounded-xl border border-slate-200 space-y-1.5 overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="text-[10px] font-bold text-[#2d5a32] uppercase tracking-wider shrink-0">
                   Identificação do Remetente (Morador)
                 </span>
                 {currentUser.role === 'vos_adm' && todosMoradoresImportados.length > 0 && (
@@ -704,9 +1103,9 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                         setRemetenteWhatsapp(m.whatsapp || m.telefone || '');
                       }
                     }}
-                    className="bg-[#e8f0e6] border border-[#2d5a32]/30 rounded-lg px-2 py-0.5 text-[10px] font-bold text-[#1c3220] cursor-pointer outline-hidden"
+                    className="w-full sm:w-auto max-w-full sm:max-w-[190px] truncate bg-[#e8f0e6] border border-[#2d5a32]/30 rounded-lg px-2 py-1 text-[10px] font-bold text-[#1c3220] cursor-pointer outline-hidden"
                   >
-                    <option value="">-- Selecionar Minha Unidade ({todosMoradoresImportados.length}) --</option>
+                    <option value="">Selecionar unidade ({todosMoradoresImportados.length})</option>
                     {todosMoradoresImportados.map((m) => (
                       <option key={m.id} value={m.id}>
                         Unid. {m.unidade} ({m.especificidade}) — {m.nomeMorador}
@@ -715,8 +1114,8 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                   </select>
                 )}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                <div className="min-w-0">
                   <label className="text-[10px] font-bold text-slate-600 block mb-0.5">Seu Nome *</label>
                   <input
                     type="text"
@@ -724,10 +1123,10 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                     readOnly
                     disabled
                     title="Dado pré-preenchido automaticamente do banco de dados do condomínio"
-                    className="w-full bg-slate-200/80 border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-700 font-bold cursor-not-allowed select-none"
+                    className="w-full bg-slate-200/80 border border-slate-300 rounded-lg px-2 py-1 text-[11px] text-slate-700 font-bold cursor-not-allowed select-none truncate"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="text-[10px] font-bold text-slate-600 block mb-0.5">Unidade / Bloco *</label>
                   <input
                     type="text"
@@ -735,17 +1134,17 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                     readOnly
                     disabled
                     title="Dado pré-preenchido automaticamente do banco de dados do condomínio"
-                    className="w-full bg-slate-200/80 border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-700 font-semibold cursor-not-allowed select-none"
+                    className="w-full bg-slate-200/80 border border-slate-300 rounded-lg px-2 py-1 text-[11px] text-slate-700 font-semibold cursor-not-allowed select-none truncate"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="text-[10px] font-bold text-slate-600 block mb-0.5">Seu WhatsApp</label>
                   <input
                     type="text"
                     value={remetenteWhatsapp}
                     onChange={(e) => setRemetenteWhatsapp(e.target.value)}
                     placeholder="554199..."
-                    className="w-full bg-[#f8faf6] border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-mono text-slate-900 outline-hidden focus:ring-1 focus:ring-[#2d5a32]"
+                    className="w-full bg-[#f8faf6] border border-slate-300 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-900 outline-hidden focus:ring-1 focus:ring-[#2d5a32]"
                   />
                 </div>
               </div>
@@ -758,10 +1157,10 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
               <div className="space-y-3">
                 <div className="bg-emerald-50/90 border border-emerald-200 p-3.5 rounded-2xl rounded-tl-xs text-xs text-slate-800 space-y-1">
                   <p className="font-bold text-[#1c3220]">
-                    👋 Olá, {remetenteNome || 'Morador'}! Bem-vindo ao atendimento inteligente do {botConfig.condominioNome}.
+                    👋 Olá, tudo bem?
                   </p>
-                  <p className="text-slate-600 text-[11px]">
-                    Escolha uma das <strong>3 opções</strong> abaixo para iniciar:
+                  <p className="text-slate-600 text-xs font-medium">
+                    Em que posso ajudar?
                   </p>
                 </div>
 
@@ -778,16 +1177,16 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                     <div className="min-w-0 flex-1">
                       <h4 className="font-bold text-sm text-[#1c3220] flex items-center gap-1.5">
                         <MessageSquare className="w-4 h-4 text-[#2d5a32]" />
-                        <span>1 - Feedback</span>
+                        <span>Feedback</span>
                       </h4>
                       <p className="text-[11px] text-slate-500 leading-snug">
-                        Escreva elogios, sugestões ou melhorias. Sua mensagem cai direto no módulo do Síndico.
+                        Perfeito, sinta-se à vontade para me contar sua ideia / feedback.
                       </p>
                     </div>
                     <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#2d5a32] shrink-0" />
                   </button>
 
-                  {/* OPÇÃO 2: RECLAMAÇÃO (4 PASSOS) */}
+                  {/* OPÇÃO 2: RECLAMAÇÃO */}
                   <button
                     type="button"
                     onClick={() => {
@@ -802,16 +1201,16 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                     <div className="min-w-0 flex-1">
                       <h4 className="font-bold text-sm text-[#1c3220] flex items-center gap-1.5">
                         <AlertTriangle className="w-4 h-4 text-amber-600" />
-                        <span>2 - Reclamação (Em 4 Passos)</span>
+                        <span>Reclamação</span>
                       </h4>
                       <p className="text-[11px] text-slate-500 leading-snug">
-                        1. Mensagem • 2. Bloco/Unidade destino • 3. Evidência p/ análise • 4. Aviso amigável no Wpp.
+                        Informe o apartamento/bloco, anexe evidência para análise e mantenha sigilo total.
                       </p>
                     </div>
                     <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#2d5a32] shrink-0" />
                   </button>
 
-                  {/* OPÇÃO 3: FALAR COM SÍNDICO */}
+                  {/* OPÇÃO 3: FALAR COMIGO */}
                   <button
                     type="button"
                     onClick={() => setModoChat('falar_sindico')}
@@ -823,10 +1222,10 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                     <div className="min-w-0 flex-1">
                       <h4 className="font-bold text-sm text-[#1c3220] flex items-center gap-1.5">
                         <Headset className="w-4 h-4 text-[#2d5a32]" />
-                        <span>3 - Falar com Síndico</span>
+                        <span>Falar comigo</span>
                       </h4>
                       <p className="text-[11px] text-slate-500 leading-snug">
-                        Registra o protocolo no painel e abre conversa direta com o WhatsApp do Síndico.
+                        Registra o protocolo no painel e transfere o atendimento direto para o Síndico.
                       </p>
                     </div>
                     <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#2d5a32] shrink-0" />
@@ -843,15 +1242,15 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <span className="text-xs font-bold text-[#1c3220] flex items-center gap-1.5">
                     <MessageSquare className="w-4 h-4 text-[#2d5a32]" />
-                    <span>Opção 1 — Enviar Feedback</span>
+                    <span>Opção 1 — Feedback</span>
                   </span>
                   <span className="text-[10px] bg-[#e8f0e6] text-[#2d5a32] font-bold px-2 py-0.5 rounded-full">
                     Vai para a Central
                   </span>
                 </div>
 
-                <div className="bg-emerald-50/70 border border-emerald-200 p-3 rounded-xl text-[11px] text-slate-700">
-                  Escreva abaixo sua sugestão, elogio ou observação. Assim que enviar, sua mensagem constará no módulo do Chatbot do Síndico.
+                <div className="bg-emerald-50/70 border border-emerald-200 p-3 rounded-xl text-xs text-slate-800 font-medium">
+                  Perfeito, sinta-se à vontade para me contar sua ideia / feedback.
                 </div>
 
                 <div>
@@ -924,7 +1323,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
                 {passoReclamacao === 1 && (
                   <div className="space-y-3">
                     <div className="bg-amber-50 border border-amber-200 p-3 rounded-xl text-[11px] text-amber-900">
-                      <strong>Passo 1:</strong> Escreva a mensagem relatando o ocorrido. <em>(A evidência será enviada no Passo 3 para análise da sindicância).</em>
+                      <strong>Passo 1:</strong> Pode me dizer o apartamento e bloco que você gostaria de registrar a reclamação? Por gentileza anexe evidência para análise (foto, vídeo, prints...).
                     </div>
 
                     <div>
@@ -1575,6 +1974,7 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
           )}
         </div>
       </div>
+      )}
     </div>
   );
 };

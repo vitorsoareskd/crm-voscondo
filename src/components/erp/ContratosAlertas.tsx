@@ -318,7 +318,7 @@ export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios 
         setPaginaDetalhe({
           ...paginaDetalhe,
           titulo: tituloAnotacao.trim(),
-          subtitulo: condominioAnotacao.trim() || 'Anotação Comercial',
+          subtitulo: condominioAnotacao.trim() ? `Condomínio: ${condominioAnotacao.trim()}` : 'Anotação Comercial',
           textoCompleto: textoAnotacao.trim()
         });
       }
@@ -1020,12 +1020,12 @@ export const ContratosAlertas: React.FC<ContratosAlertasProps> = ({ condominios 
         </div>
       )}
 
-      {/* MODAL PARA CRIAR / EDITAR ANOTAÇÃO */}
+      {/* MODAL PARA CRIAR / EDITAR ANOTAÇÃO (z-[60] para sempre sobrepor a página de visualização completa) */}
       {modalNovaAnotacao && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-[60] overflow-y-auto">
           <form
             onSubmit={handleSalvarAnotacao}
-            className="bg-white rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-2xl border border-slate-200"
+            className="bg-white rounded-2xl p-4 sm:p-6 max-w-lg w-full max-h-[90dvh] overflow-y-auto space-y-4 shadow-2xl border border-slate-200"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">

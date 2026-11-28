@@ -6,6 +6,7 @@ import { RentabilidadeSection } from './RentabilidadeSection';
 import { SaudeAdministradoraSection } from './SaudeAdministradoraSection';
 import { UcondoApiSection } from './UcondoApiSection';
 import { NFeSection } from './NFeSection';
+import { ControleClientesSaudeSection } from './ControleClientesSaudeSection';
 import {
   ShieldCheck,
   Plus,
@@ -663,6 +664,11 @@ export const TreasuryModule: React.FC<TreasuryModuleProps> = ({
       {/* SubTab 5: NFe */}
       {subTab === 'nfe' && (
         <NFeSection condominios={condominios} transacoes={transacoesExtrato} />
+      )}
+
+      {/* SubTab 6: Controle de Clientes (Planos, Mensalidades, WhatsApp e Histórico de Cobranças) */}
+      {subTab === 'controle_clientes' && (
+        <ControleClientesSaudeSection condominios={condominios} />
       )}
 
       {/* Add Porquinho Modal */}

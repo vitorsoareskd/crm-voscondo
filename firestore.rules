@@ -61,7 +61,21 @@ rules_version = '2';
 //      - segmento: string (optional, <= 200 chars)
 //      - telefone: string (optional, <= 100 chars)
 //
-// 6. CRM, ERP & Treasury Collections:
+// 6. Collection: controleClientesSaude
+//    Document ID: string (e.g., "CTRL-COND-101" or "CTRL-...")
+//    Fields:
+//      - id: string (required, immutable, == docId, 1..150 chars)
+//      - condominioId: string (optional, 0..150 chars)
+//      - nomeCliente: string (required, 1..300 chars)
+//      - cnpj: string (optional, 0..50 chars)
+//      - planoCobrado: string (required, 1..100 chars)
+//      - valorMensalidade: number (required, 0..100000000)
+//      - acessosWppManual: number (required, 0..10000000)
+//      - mensagensEnviadasManual: number (required, 0..100000000)
+//      - historicoCobrancas: list (required, <= 500 items)
+//      - atualizadoEm: string (optional, 0..100 chars)
+//
+// 7. CRM, ERP & Treasury Collections:
 //    (servicosExtras, inadimplentes, tarefasGantt, tarefasEquipe, porquinhos,
 //     transacoesExtrato, projecaoItems, relatoriosOrcamento, b2bLeads,
 //     anotacoesCrm, contratos, eventosAgendaContratos, servicosPrestados,
@@ -212,6 +226,48 @@ service cloud.firestore {
              isValidOptionalList('servicosFeitos', 1000);
     }
 
+    function isValidControleClienteSaude(docId) {
+      return isValidBaseDocument(docId) &&
+             request.resource.data.id == docId &&
+             request.resource.data.keys().hasOnly([
+               'id',
+               'condominioId',
+               'nomeCliente',
+               'cnpj',
+               'planoCobrado',
+               'valorMensalidade',
+               'acessosWppManual',
+               'mensagensEnviadasManual',
+               'historicoCobrancas',
+               'atualizadoEm'
+             ]) &&
+             hasRequiredFields([
+               'id',
+               'nomeCliente',
+               'planoCobrado',
+               'valorMensalidade',
+               'acessosWppManual',
+               'mensagensEnviadasManual',
+               'historicoCobrancas'
+             ]) &&
+             isValidOptionalString('condominioId', 0, 150) &&
+             validStringLength('nomeCliente', 1, 300) &&
+             isValidOptionalString('cnpj', 0, 50) &&
+             validStringLength('planoCobrado', 1, 100) &&
+             isValidOptionalString('atualizadoEm', 0, 100) &&
+             request.resource.data.valorMensalidade is number &&
+             request.resource.data.valorMensalidade >= 0 &&
+             request.resource.data.valorMensalidade <= 100000000 &&
+             request.resource.data.acessosWppManual is number &&
+             request.resource.data.acessosWppManual >= 0 &&
+             request.resource.data.acessosWppManual <= 10000000 &&
+             request.resource.data.mensagensEnviadasManual is number &&
+             request.resource.data.mensagensEnviadasManual >= 0 &&
+             request.resource.data.mensagensEnviadasManual <= 100000000 &&
+             request.resource.data.historicoCobrancas is list &&
+             request.resource.data.historicoCobrancas.size() <= 500;
+    }
+
     // ===============================================================
     // Default Deny Rule (Blocks all arbitrary/unknown collections)
     // ===============================================================
@@ -256,6 +312,13 @@ service cloud.firestore {
       allow create: if isValidRequestContext() && isValidFornecedor(docId);
       allow update: if isValidRequestContext() && isValidFornecedor(docId) && isIdUnchanged();
       allow delete: if isValidRequestContext() && isValidDocId(docId);
+    }
+
+    match /controleClientesSaude/{docId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidControleClienteSaude(docId);
+      allow update: if isAuthenticated() && isValidControleClienteSaude(docId) && isIdUnchanged();
+      allow delete: if isAuthenticated() && isValidDocId(docId);
     }
 
     // ===============================================================

@@ -63,7 +63,7 @@ export default function App() {
     setIsAuthenticated(true);
     if (user.role === 'morador') {
       setActiveTab('erp');
-      setSubTab(isDirectBotMode ? 'chatbot' : 'vagas');
+      setSubTab('vagas');
     } else if (user.role === 'sindico') {
       setActiveTab('erp');
       setSubTab('chatbot');

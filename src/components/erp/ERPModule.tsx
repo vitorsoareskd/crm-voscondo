@@ -661,8 +661,10 @@ export const ERPModule: React.FC<ERPModuleProps> = ({
         <HealthScoreSection mode="nps" condominios={condominios} />
       )}
 
-      {/* SubTab 9: Chatbot do Síndico & Notificações WhatsApp */}
-      {subTab === 'chatbot' && <SindicoBotModule currentUser={currentUser} condominios={condominios} />}
+      {/* SubTab 9: Chatbot do Síndico & Notificações WhatsApp (Exclusivo Síndico e VOS Adm) */}
+      {subTab === 'chatbot' && (currentUser.role === 'vos_adm' || currentUser.role === 'sindico') && (
+        <SindicoBotModule currentUser={currentUser} condominios={condominios} />
+      )}
 
       {/* SubTab 10: Agenda & Aluguel de Vagas de Garagem */}
       {subTab === 'vagas' && <ParkingRentalModule currentUser={currentUser} condominios={condominios} />}

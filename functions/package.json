@@ -1,0 +1,22 @@
+{
+  "name": "vos-condo-functions",
+  "description": "Firebase Cloud Functions — Webhook Oficial Meta WhatsApp Cloud API para o Chatbot do Síndico VOS Condo",
+  "scripts": {
+    "build": "tsc",
+    "build:watch": "tsc --watch",
+    "serve": "npm run build && firebase emulators:start --only functions",
+    "deploy": "firebase deploy --only functions"
+  },
+  "engines": {
+    "node": "20"
+  },
+  "main": "lib/index.js",
+  "dependencies": {
+    "firebase-admin": "^12.6.0",
+    "firebase-functions": "^6.0.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2"
+  },
+  "private": true
+}

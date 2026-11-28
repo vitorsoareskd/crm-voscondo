@@ -234,19 +234,21 @@ export const Header: React.FC<HeaderProps> = ({
               </>
             )}
 
-            {/* Todos os perfis (VOS Adm, Síndico e Morador): Chatbot Síndico */}
-            <button
-              type="button"
-              onClick={() => handleSelectNav('erp', 'chatbot')}
-              className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg font-semibold transition cursor-pointer text-left ${
-                subTab === 'chatbot'
-                  ? 'bg-[#2d5a32] text-white shadow-xs'
-                  : 'text-emerald-200/80 hover:text-white hover:bg-[#1e3b23]'
-              }`}
-            >
-              <Bot className="w-3.5 h-3.5 shrink-0" />
-              <span>Chatbot Síndico</span>
-            </button>
+            {/* Exclusivo VOS Adm e Síndico: Chatbot Síndico */}
+            {(role === 'vos_adm' || role === 'sindico') && (
+              <button
+                type="button"
+                onClick={() => handleSelectNav('erp', 'chatbot')}
+                className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg font-semibold transition cursor-pointer text-left ${
+                  subTab === 'chatbot'
+                    ? 'bg-[#2d5a32] text-white shadow-xs'
+                    : 'text-emerald-200/80 hover:text-white hover:bg-[#1e3b23]'
+                }`}
+              >
+                <Bot className="w-3.5 h-3.5 shrink-0" />
+                <span>Chatbot Síndico</span>
+              </button>
+            )}
 
             {/* Todos os perfis (VOS Adm, Síndico e Morador): Vagas de Garagem */}
             <button
@@ -377,6 +379,18 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <Receipt className="w-3.5 h-3.5 shrink-0" />
                 <span>NFe</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectNav('treasury', 'controle_clientes')}
+                className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg font-semibold transition cursor-pointer text-left ${
+                  subTab === 'controle_clientes'
+                    ? 'bg-[#2d5a32] text-white shadow-xs'
+                    : 'text-emerald-200/80 hover:text-white hover:bg-[#1e3b23]'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                <span>Controle de Clientes</span>
               </button>
             </div>
           )}
@@ -593,7 +607,7 @@ export const Header: React.FC<HeaderProps> = ({
         aria-label="Navegação rápida mobile"
         className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#142618]/95 backdrop-blur-md border-t border-[#2d5a32] text-emerald-100 shadow-[0_-4px_20px_rgba(0,0,0,0.25)] safe-bottom print:hidden"
       >
-        <div className={`grid ${role === 'morador' ? 'grid-cols-3' : 'grid-cols-4'} gap-1 px-2 pt-1.5`}>
+        <div className={`grid ${role === 'morador' ? 'grid-cols-2' : 'grid-cols-4'} gap-1 px-2 pt-1.5`}>
           {role === 'vos_adm' && (
             <>
               <button
@@ -698,17 +712,6 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <Car className="w-4 h-4 mb-0.5" aria-hidden="true" />
                 <span>Vagas</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectNav('erp', 'chatbot')}
-                aria-current={subTab === 'chatbot' ? 'page' : undefined}
-                className={`flex flex-col items-center justify-center py-1.5 min-h-[48px] rounded-xl text-[10px] font-bold transition cursor-pointer ${
-                  subTab === 'chatbot' ? 'bg-[#2d5a32] text-white' : 'text-emerald-200/80 hover:text-white'
-                }`}
-              >
-                <Bot className="w-4 h-4 mb-0.5" aria-hidden="true" />
-                <span>Chatbot</span>
               </button>
               <button
                 type="button"

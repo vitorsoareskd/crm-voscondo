@@ -329,6 +329,9 @@ export interface SindicoBotConfig {
   nomeAssistente: string;
   apiStatus: 'conectado' | 'desconectado';
   autoDisparoWpp: boolean;
+  metaPhoneNumberId?: string;
+  metaTemplateReclamacao?: string;
+  metaTemplateIdioma?: string;
 }
 
 // Agenda e Aluguel de Vagas

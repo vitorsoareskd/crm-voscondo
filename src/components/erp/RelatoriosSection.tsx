@@ -2379,9 +2379,6 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                   <span>2. Fundo Reserva</span>
                 </h4>
               </div>
-              <span className="text-xs font-mono font-bold text-black bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-300">
-                Total Arrecadado: {formatarMoeda(totaisDemonstrativo.fundoReserva)}
-              </span>
             </div>
 
             <div className="overflow-x-auto">
@@ -2415,6 +2412,16 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                     </td>
                   </tr>
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-400 font-bold text-black">
+                    <td colSpan={2} className="py-2 px-2 text-right text-black font-bold">
+                      Total Arrecadado (Fundo Reserva):
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono text-sm text-black font-black">
+                      {formatarMoeda(totaisDemonstrativo.fundoReserva)}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
 
@@ -2560,9 +2567,6 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                   <span>4. Fundo Pintura</span>
                 </h4>
               </div>
-              <span className="text-xs font-mono font-bold text-black bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-300">
-                Total Arrecadado: {formatarMoeda(totaisDemonstrativo.fundoPintura)}
-              </span>
             </div>
 
             <div className="overflow-x-auto">
@@ -2594,6 +2598,16 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                     </td>
                   </tr>
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-400 font-bold text-black">
+                    <td colSpan={2} className="py-2 px-2 text-right text-black font-bold">
+                      Total Arrecadado (Fundo Pintura):
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono text-sm text-black font-black">
+                      {formatarMoeda(totaisDemonstrativo.fundoPintura)}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
 
@@ -2626,9 +2640,6 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                   <span>5. Fundo Obras</span>
                 </h4>
               </div>
-              <span className="text-xs font-mono font-bold text-black bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-300">
-                Total Arrecadado: {formatarMoeda(totaisDemonstrativo.fundoObras)}
-              </span>
             </div>
 
             <div className="overflow-x-auto">
@@ -2666,6 +2677,16 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                     </td>
                   </tr>
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-400 font-bold text-black">
+                    <td colSpan={2} className="py-2 px-2 text-right text-black font-bold">
+                      Total Arrecadado (Fundo Obras):
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono text-sm text-black font-black">
+                      {formatarMoeda(totaisDemonstrativo.fundoObras)}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
 
@@ -2698,9 +2719,6 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                   <span>6. Custos de Água e Saneamento do Mês</span>
                 </h4>
               </div>
-              <span className="text-xs font-mono font-bold text-black bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-300">
-                Total Água: {formatarMoeda(totalAgua)}
-              </span>
             </div>
 
             {/* ──────────────────────────────────────────────────────── */}
@@ -2958,9 +2976,6 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                   <span>7. Taxa de Boleto</span>
                 </h4>
               </div>
-              <span className="text-xs font-mono font-bold text-black bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-300">
-                Total Previsto: {formatarMoeda(totalTaxaBoletoCalculado)}
-              </span>
             </div>
 
             <div className="overflow-x-auto">
@@ -2989,6 +3004,16 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
                     </td>
                   </tr>
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-400 font-bold text-black">
+                    <td colSpan={2} className="py-2 px-2 text-right text-black font-bold">
+                      Total Arrecadado (Taxa de Boleto):
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono text-sm text-black font-black">
+                      {formatarMoeda(totalTaxaBoletoCalculado)}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </div>
@@ -3035,13 +3060,6 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
             <p className="text-xs text-slate-500">
               Cálculo preciso com duas casas decimais (R$ 0,00) com composição detalhada de cota, fundos e consumo por morador
             </p>
-          </div>
-
-          <div className="text-right">
-            <span className="text-xs text-slate-500 font-bold uppercase tracking-wider block">Total Arrecadado</span>
-            <span className="text-lg font-mono font-bold text-[#2d5a32]">
-              {formatarMoeda(totaisDemonstrativo.totalGeral)}
-            </span>
           </div>
         </div>
 
@@ -3404,6 +3422,18 @@ export const RelatoriosSection: React.FC<RelatoriosSectionProps> = ({ condominio
               </tr>
             </tfoot>
           </table>
+        </div>
+
+        {/* Total Arrecadado na parte inferior do módulo */}
+        <div className="flex items-center justify-end border-t-2 border-slate-300 pt-3">
+          <div className="flex items-center gap-3 text-right">
+            <span className="text-xs text-slate-700 font-bold uppercase tracking-wider">
+              Total Arrecadado:
+            </span>
+            <span className="text-lg font-mono font-black text-[#2d5a32]">
+              {formatarMoeda(totaisDemonstrativo.totalGeral)}
+            </span>
+          </div>
         </div>
 
         {/* OBSERVAÇÕES DE AUDITORIA CARD */}
