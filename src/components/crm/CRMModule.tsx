@@ -32,7 +32,9 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
   const [unidades, setUnidades] = useState<number | string>(24);
   const [complexidade, setComplexidade] = useState<Complexidade>('Tranquilo');
   const [plano, setPlano] = useState<Plano>('Vos 360');
-  const [fatorAjuste, setFatorAjuste] = useState<number | string>(1.0);
+  const [fatorAjuste, setFatorAjuste] = useState<number | string>('');
+  const [incluirWpp, setIncluirWpp] = useState<boolean>(false);
+  const [qtdTokensWpp, setQtdTokensWpp] = useState<number | string>('');
   const [sindico, setSindico] = useState('');
   const [sindicoWhatsapp, setSindicoWhatsapp] = useState('');
   const [email, setEmail] = useState('');
@@ -170,9 +172,14 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
 
   const numUnidades = Math.max(1, Math.round(parseNum(unidades, 24)));
   const numFator = Math.max(0.1, parseNum(fatorAjuste, 1.0));
+  const numTokensWpp = Math.max(0, Math.floor(parseNum(qtdTokensWpp, 0)));
+  const valorAdicionalWpp = incluirWpp ? 49.9 : 0;
+  const valorTokensWpp = numTokensWpp * 7.5;
+  const totalAdicionaisWpp = valorAdicionalWpp + valorTokensWpp;
 
   // Live calculation output
   const calcResult = calcularMensalidade(numUnidades, complexidade, plano, numFator);
+  const valorFinalComWpp = calcResult.valorFinal + totalAdicionaisWpp;
 
   // Compare all plans live
   const comparativoPlanos = [
@@ -210,13 +217,13 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
         sindicoNome: sindico.trim() || 'Síndico',
         sindicoWhatsapp: sindicoWhatsapp.trim() || '5541999999999',
         stage: 'lead_indicacao',
-        valorProposta: calcResult.valorFinal,
+        valorProposta: valorFinalComWpp,
         plano,
         complexidade,
         followUpConselhoFeito: false
       };
       setB2bLeads((prev) => [novoLeadSindico, ...prev]);
-      setSyncNotice(`Lead "${nome}" cadastrado no Kanban Síndico (Funil B2B) com proposta de ${formatarMoeda(calcResult.valorFinal)}/mês!`);
+      setSyncNotice(`Lead "${nome}" cadastrado no Kanban Síndico (Funil B2B) com proposta de ${formatarMoeda(valorFinalComWpp)}/mês!`);
     } else {
       const newId = customId.trim() || gerarProximoIdCondominio(condominios);
       const newCondo: Condominio = {
@@ -234,7 +241,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
         complexidade,
         plano,
         fatorAjuste: numFator,
-        mensalidadeCalculada: calcResult.valorFinal,
+        mensalidadeCalculada: valorFinalComWpp,
         livreCaixa: 5000,
         fundoObras: 0,
         fundoPintura: 0,
@@ -580,35 +587,50 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
                     <label className="block font-bold text-slate-700 mb-1">Fator de Ajuste (Negociação)</label>
                     <input
                       type="number"
-                      step="0.05"
-                      min="0.5"
-                      max="2.0"
+                      step="0.01"
+                      min="0.1"
+                      max="5.0"
+                      placeholder="1.0"
                       value={fatorAjuste}
                       onChange={(e) => setFatorAjuste(e.target.value)}
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-[#2d5a32] font-mono"
                     />
-                    <div className="flex flex-wrap gap-1 mt-1.5">
-                      {[
-                        { label: 'Padrão (1.0)', val: 1.0 },
-                        { label: '-10% (0.90)', val: 0.90 },
-                        { label: '-5% (0.95)', val: 0.95 },
-                        { label: '+5% (1.05)', val: 1.05 },
-                        { label: '+10% (1.10)', val: 1.10 },
-                      ].map((f) => (
-                        <button
-                          key={f.val}
-                          type="button"
-                          onClick={() => setFatorAjuste(f.val)}
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer transition-colors ${
-                            numFator === f.val
-                              ? 'bg-[#2d5a32] text-white border-[#2d5a32]'
-                              : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
-                          }`}
-                        >
-                          {f.label}
-                        </button>
-                      ))}
+                  </div>
+                </div>
+
+                {/* Adicional WhatsApp API (R$ 49,90/mês) + Quantidade de Tokens (100 msgs • R$ 7,50 cada) */}
+                <div className="bg-[#f4f7f2] border border-emerald-200/90 rounded-xl p-3 grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={incluirWpp}
+                      onChange={(e) => setIncluirWpp(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-[#2d5a32] rounded cursor-pointer shrink-0"
+                    />
+                    <div>
+                      <span className="block font-bold text-[#1c3220]">Incluir Plano WhatsApp API</span>
+                      <span className="text-[11px] font-mono font-bold text-[#2d5a32]">+ R$ 49,90 / mês</span>
                     </div>
+                  </label>
+
+                  <div>
+                    <label className="block font-bold text-[#1c3220] mb-1">
+                      Qtd. de Tokens Wpp <span className="font-normal text-slate-500">(100 msgs • R$ 7,50)</span>
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="Ex: 5"
+                      value={qtdTokensWpp}
+                      onChange={(e) => setQtdTokensWpp(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-white rounded-lg border border-slate-300 focus:ring-2 focus:ring-[#2d5a32] font-mono font-bold text-slate-900"
+                    />
+                    {numTokensWpp > 0 && (
+                      <span className="block text-[10px] font-bold text-[#2d5a32] mt-1 font-mono">
+                        {numTokensWpp * 100} msgs • +{formatarMoeda(valorTokensWpp)}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -676,10 +698,12 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
                 <div className="bg-[#122215] p-5 rounded-xl border border-emerald-700/50 mb-5 shadow-inner text-center">
                   <span className="text-xs text-emerald-300 uppercase tracking-widest font-semibold">Valor Final Estimado</span>
                   <div className="text-4xl font-black text-emerald-300 my-1 tracking-tight">
-                    {formatarMoeda(calcResult.valorFinal)} <span className="text-sm font-normal text-emerald-100">/mês</span>
+                    {formatarMoeda(valorFinalComWpp)} <span className="text-sm font-normal text-emerald-100">/mês</span>
                   </div>
                   <p className="text-[11px] text-emerald-200/80 italic">
                     Plano {plano} • {numUnidades} unidades • Complexidade {complexidade} • Fator {numFator}
+                    {incluirWpp ? ' • + Wpp (R$ 49,90)' : ''}
+                    {numTokensWpp > 0 ? ` • + ${numTokensWpp} token(s) (${numTokensWpp * 100} msgs)` : ''}
                   </p>
                 </div>
 
@@ -726,6 +750,26 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
                     </div>
                     <span className="font-mono font-bold text-emerald-300">{formatarMoeda(calcResult.valorFinal)}</span>
                   </div>
+
+                  {/* Step E: WhatsApp API + Tokens */}
+                  {(incluirWpp || numTokensWpp > 0) && (
+                    <div className="flex items-center justify-between p-2.5 rounded-lg bg-[#244528]/80 border border-amber-500/40">
+                      <div>
+                        <span className="text-amber-300 font-bold">Passo E (WhatsApp API & Tokens):</span>
+                        <p className="text-[11px] text-emerald-100/80">
+                          {[
+                            incluirWpp ? 'Módulo Wpp (R$ 49,90)' : '',
+                            numTokensWpp > 0
+                              ? `${numTokensWpp} ${numTokensWpp === 1 ? 'token' : 'tokens'} (${numTokensWpp * 100} msgs • ${formatarMoeda(valorTokensWpp)})`
+                              : ''
+                          ]
+                            .filter(Boolean)
+                            .join(' + ')}
+                        </p>
+                      </div>
+                      <span className="font-mono font-bold text-amber-300">+ {formatarMoeda(totalAdicionaisWpp)}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -746,7 +790,7 @@ export const CRMModule: React.FC<CRMModuleProps> = ({
                       }`}
                     >
                       <span className="block text-[10px] uppercase font-semibold">{item.nome}</span>
-                      <span className="text-xs font-black font-mono">{formatarMoeda(item.calc.valorFinal)}</span>
+                      <span className="text-xs font-black font-mono">{formatarMoeda(item.calc.valorFinal + totalAdicionaisWpp)}</span>
                     </div>
                   ))}
                 </div>
