@@ -80,6 +80,32 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
     return () => unsub();
   }, []);
 
+  // Assinatura em tempo real do controle de tokens e trava do condomínio
+  const [controlesTokens, setControlesTokens] = useState<Array<{
+    id: string;
+    condominioId?: string;
+    wppAtivo?: boolean;
+    wppBloqueado?: boolean;
+    travarAoZerarTokens?: boolean;
+    tokensComprados?: number;
+    mensagensApiDisparadas?: number;
+    mensagensEnviadasManual?: number;
+  }>>(() => {
+    try {
+      const saved = localStorage.getItem('vos_controle_clientes_saude');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
+  useEffect(() => {
+    const unsub = subscribeToCollection<any>('controleClientesSaude', (data) => setControlesTokens(data), []);
+    return () => unsub();
+  }, []);
+
   useEffect(() => {
     try {
       localStorage.setItem('vos_chamados_bot', JSON.stringify(chamados));
@@ -560,6 +586,33 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
   const totalFalarSindico = chamadosVisiveisPerfil.filter((c) => c.tipo === 'falar_sindico').length;
   const totalComAnexo = chamadosVisiveisPerfil.filter((c) => Boolean(c.evidenciaUrl || c.evidenciaNome)).length;
 
+  // Cálculo da trava de tokens do condomínio ativo
+  const statusTokensAtivo = useMemo(() => {
+    const condoIdAlvo = currentUser.condominioId || botConfig.condominioId || condominios[0]?.id || '';
+    const reg = controlesTokens.find((r) => r.condominioId === condoIdAlvo || r.id === `CTRL-${condoIdAlvo}`);
+    const condoObj = condominios.find((c) => c.id === condoIdAlvo);
+    const tokensContratados = Number(reg?.tokensComprados ?? condoObj?.tokensContratados ?? 0);
+    const franquiaMsgs = tokensContratados * 100;
+    const msgsUsadas =
+      (Number(reg?.mensagensApiDisparadas) || 0) + (Number(reg?.mensagensEnviadasManual) || 0);
+    const saldoMsgs = Math.max(0, franquiaMsgs - msgsUsadas);
+    const travaManual = Boolean(reg?.wppBloqueado);
+    const travaAutoAtiva = reg?.travarAoZerarTokens !== false;
+    const esgotado =
+      travaAutoAtiva &&
+      ((franquiaMsgs > 0 && msgsUsadas >= franquiaMsgs) || (Boolean(reg?.wppAtivo) && franquiaMsgs === 0));
+
+    return {
+      tokensContratados,
+      franquiaMsgs,
+      msgsUsadas,
+      saldoMsgs,
+      travaManual,
+      esgotado,
+      bloqueado: travaManual || esgotado
+    };
+  }, [controlesTokens, currentUser.condominioId, botConfig.condominioId, condominios]);
+
   const isImagemUrl = (url?: string, nome?: string) => {
     const alvo = `${url || ''} ${nome || ''}`.toLowerCase();
     return /\.(png|jpe?g|webp|gif|bmp)(\?|$|\s)/.test(alvo) || alvo.startsWith('data:image/');
@@ -744,12 +797,60 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <span
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border ${
+              statusTokensAtivo.bloqueado
+                ? 'bg-rose-100 text-rose-800 border-rose-300'
+                : 'bg-amber-50 text-amber-900 border-amber-300'
+            }`}
+          >
+            <span>
+              Tokens: {statusTokensAtivo.tokensContratados} • Saldo: {statusTokensAtivo.saldoMsgs}/{statusTokensAtivo.franquiaMsgs} msgs
+            </span>
+          </span>
           <span className="inline-flex items-center gap-1.5 bg-emerald-50 text-[#2d5a32] border border-emerald-200 px-3 py-1.5 rounded-full text-xs font-bold">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            WhatsApp Síndico: {botConfig.whatsappSindicoBot} (Custo R$ 0,00)
+            WhatsApp Síndico: {botConfig.whatsappSindicoBot}
           </span>
         </div>
       </div>
+
+      {/* AVISO DE BLOQUEIO EM TELA QUANDO OS TOKENS ZERAREM OU A TRAVA ESTIVER ATIVA */}
+      {statusTokensAtivo.bloqueado && (
+        <div className="bg-rose-50 border-2 border-rose-400 text-rose-950 p-4 sm:p-5 rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 bg-rose-600 text-white rounded-xl shrink-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-sm font-black uppercase tracking-wider text-rose-900">
+                Chatbot & API WhatsApp Bloqueados — Limite de Tokens Atingido
+              </h3>
+              <p className="text-xs text-rose-800 leading-relaxed">
+                {statusTokensAtivo.travaManual
+                  ? 'A trava de segurança do WhatsApp foi ativada para este condomínio. Os disparos automáticos estão pausados.'
+                  : `Todos os tokens contratados para este mês foram utilizados (${statusTokensAtivo.msgsUsadas} de ${statusTokensAtivo.franquiaMsgs} mensagens). Os envios foram bloqueados automaticamente até a inclusão de novos tokens complementares (1 token = 100 mensagens • R$ 7,50).`}
+              </p>
+            </div>
+          </div>
+          <span className="shrink-0 px-3.5 py-2 bg-rose-600 text-white text-xs font-black rounded-xl uppercase tracking-wider text-center">
+            🔒 Bloqueado
+          </span>
+        </div>
+      )}
+
+      {/* BLOQUEIO DE INTERAÇÃO PARA O SÍNDICO QUANDO OS TOKENS ACABAREM */}
+      {statusTokensAtivo.bloqueado && currentUser.role === 'sindico' ? (
+        <div className="bg-slate-50 border border-slate-200 rounded-2xl p-8 text-center space-y-2">
+          <p className="text-sm font-bold text-slate-800">
+            Atendimento do Chatbot temporariamente suspenso por limite de tokens.
+          </p>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            Entre em contato com a administração <strong>VOS Condo</strong> para adicionar tokens complementares ao mês (R$ 7,50 por pacote de 100 mensagens) e liberar o acesso imediatamente.
+          </p>
+        </div>
+      ) : (
+      <>
 
       {/* BARRA DE CONFIGURAÇÃO DA API WHATSAPP + LINK DE ACIONAMENTO (VISÍVEL P/ SÍNDICO E VOS ADM) */}
       {isSindicoOrAdm && (
@@ -1974,6 +2075,8 @@ export const SindicoBotModule: React.FC<BotProps> = ({ currentUser, condominios 
           )}
         </div>
       </div>
+      )}
+      </>
       )}
     </div>
   );

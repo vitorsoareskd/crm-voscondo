@@ -117,7 +117,7 @@ async function verificarTravaWppCondominio(condominioId: string): Promise<{
       return { bloqueado: true, motivo: 'Trava manual ativada na aba Saúde VOS > Controle.' };
     }
 
-    if (data.travarAoZerarTokens === true) {
+    if (data.travarAoZerarTokens !== false) {
       const franquia = (Number(data.tokensComprados) || 0) * 100;
       const usadas = (Number(data.mensagensApiDisparadas) || 0) + (Number(data.mensagensEnviadasManual) || 0);
       if (franquia > 0 && usadas >= franquia) {

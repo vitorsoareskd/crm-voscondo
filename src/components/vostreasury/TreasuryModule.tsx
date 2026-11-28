@@ -1,12 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Fornecedor, Porquinho, TransacaoPorquinho, Condominio, TransacaoExtrato, ProjecaoItem, Inadimplente } from '../../types';
 import { formatarMoeda } from '../../utils/pricingEngine';
+import { subscribeToCollection, saveDocumentToFirestore } from '../../lib/firebase';
 import { ExtratoFinanceiroSection } from './ExtratoFinanceiroSection';
 import { RentabilidadeSection } from './RentabilidadeSection';
 import { SaudeAdministradoraSection } from './SaudeAdministradoraSection';
 import { UcondoApiSection } from './UcondoApiSection';
 import { NFeSection } from './NFeSection';
-import { ControleClientesSaudeSection } from './ControleClientesSaudeSection';
+import { ControleClientesSaudeSection, ControleClienteSaude } from './ControleClientesSaudeSection';
 import {
   ShieldCheck,
   Plus,
@@ -88,6 +89,145 @@ export const TreasuryModule: React.FC<TreasuryModuleProps> = ({
 
   // Selected Year Reference for Porquinhos / Centros de Custo
   const [anoReferenciaPorquinho, setAnoReferenciaPorquinho] = useState<string>('2026');
+
+  // Controle de Tokens Contratados & Complemento do Mês (exibido em 3.2 Separação Total de Contas)
+  const [controlesClientes, setControlesClientes] = useState<ControleClienteSaude[]>(() => {
+    try {
+      const saved = localStorage.getItem('vos_controle_clientes_saude');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const [condoTokenId, setCondoTokenId] = useState<string>(condominios[0]?.id || '');
+  const [tokensComplementoInput, setTokensComplementoInput] = useState<string>('');
+  const [feedbackTokenBanner, setFeedbackTokenBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeToCollection<ControleClienteSaude>(
+      'controleClientesSaude',
+      (data) => {
+        setControlesClientes(data);
+        try {
+          localStorage.setItem('vos_controle_clientes_saude', JSON.stringify(data));
+        } catch {}
+      },
+      []
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (!condoTokenId && condominios.length > 0) {
+      setCondoTokenId(condominios[0].id);
+    }
+  }, [condominios, condoTokenId]);
+
+  const controleBannerAtivo = useMemo(() => {
+    const alvoCondo = condominios.find((c) => c.id === condoTokenId) || condominios[0];
+    if (!alvoCondo) return null;
+    const reg = controlesClientes.find(
+      (r) => r.condominioId === alvoCondo.id || r.id === `CTRL-${alvoCondo.id}`
+    );
+    const tokensContratados = Number(reg?.tokensComprados ?? alvoCondo.tokensContratados ?? 0);
+    const mensagensUsadas =
+      (Number(reg?.mensagensApiDisparadas) || 0) + (Number(reg?.mensagensEnviadasManual) || 0);
+    const franquiaMsgs = tokensContratados * 100;
+    const saldoMsgs = Math.max(0, franquiaMsgs - mensagensUsadas);
+    const valorTokens = tokensContratados * 7.5;
+    const travado =
+      Boolean(reg?.wppBloqueado) ||
+      ((reg?.travarAoZerarTokens !== false) && franquiaMsgs > 0 && mensagensUsadas >= franquiaMsgs);
+
+    return {
+      condo: alvoCondo,
+      reg,
+      tokensContratados,
+      mensagensUsadas,
+      franquiaMsgs,
+      saldoMsgs,
+      valorTokens,
+      travado
+    };
+  }, [condominios, controlesClientes, condoTokenId]);
+
+  const handleComplementarTokensMes = async () => {
+    const qtd = parseInt(tokensComplementoInput, 10) || 0;
+    if (!controleBannerAtivo || qtd <= 0) return;
+
+    const { condo, reg } = controleBannerAtivo;
+    const valorExtra = qtd * 7.5;
+    const msgsExtra = qtd * 100;
+    const d = new Date();
+    const meses = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    const mesRef = `${meses[d.getMonth()]}/${d.getFullYear()}`;
+    const hojeIso = d.toISOString().split('T')[0];
+
+    const baseReg: ControleClienteSaude = reg || {
+      id: `CTRL-${condo.id}`,
+      condominioId: condo.id,
+      nomeCliente: condo.nome,
+      cnpj: condo.cnpj,
+      planoCobrado: condo.plano || 'Vos Essencial',
+      valorMensalidade: Number(condo.valorFinal) || Number(condo.valorMensalidade) || 0,
+      wppAtivo: true,
+      wppMensalidade: 49.9,
+      wppBloqueado: false,
+      travarAoZerarTokens: true,
+      tokensComprados: Number(condo.tokensContratados) || 0,
+      mensagensApiDisparadas: 0,
+      acessosApiWpp: 0,
+      acessosWppManual: 0,
+      mensagensEnviadasManual: 0,
+      historicoCobrancas: [],
+      historicoTokens: []
+    };
+
+    const atualizado: ControleClienteSaude = {
+      ...baseReg,
+      wppAtivo: true,
+      wppBloqueado: false,
+      travarAoZerarTokens: baseReg.travarAoZerarTokens ?? true,
+      tokensComprados: (Number(baseReg.tokensComprados) || 0) + qtd,
+      historicoTokens: [
+        {
+          id: `TKN-${Date.now().toString().slice(-6)}`,
+          data: d.toLocaleString('pt-BR'),
+          quantidadeTokens: qtd,
+          mensagensEquivalentes: msgsExtra,
+          valorTotal: valorExtra
+        },
+        ...(baseReg.historicoTokens || [])
+      ],
+      historicoCobrancas: [
+        {
+          id: `COB-${Date.now().toString().slice(-6)}`,
+          mesReferencia: mesRef,
+          dataVencimento: hojeIso,
+          valor: valorExtra,
+          status: 'Pendente',
+          observacao: `Complemento mensal: +${qtd} ${qtd === 1 ? 'token' : 'tokens'} (${msgsExtra} msgs)`
+        },
+        ...(baseReg.historicoCobrancas || [])
+      ],
+      atualizadoEm: d.toLocaleString('pt-BR')
+    };
+
+    setControlesClientes((prev) => {
+      const existe = prev.some((r) => r.id === atualizado.id);
+      const next = existe ? prev.map((r) => (r.id === atualizado.id ? atualizado : r)) : [atualizado, ...prev];
+      try {
+        localStorage.setItem('vos_controle_clientes_saude', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    await saveDocumentToFirestore('controleClientesSaude', atualizado);
+    setTokensComplementoInput('');
+    setFeedbackTokenBanner(`+${qtd} token(s) (${msgsExtra} msgs • ${formatarMoeda(valorExtra)}) adicionados para ${condo.nome}!`);
+    setTimeout(() => setFeedbackTokenBanner(null), 4000);
+  };
 
   // Calculations for Extrato & Porquinhos
   const receitaTotalExtrato = transacoesExtrato
@@ -243,24 +383,104 @@ export const TreasuryModule: React.FC<TreasuryModuleProps> = ({
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
-      {/* Strict Separation Header Banner */}
-      <div className="bg-[#122215] text-white p-5 rounded-2xl border border-emerald-800/80 shadow-md flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="bg-emerald-800/80 p-3 rounded-xl border border-emerald-600/40">
-            <Lock className="w-6 h-6 text-emerald-200" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-black text-sm uppercase text-emerald-300 tracking-wider">3.2 Separação Total de Contas</span>
-              <span className="bg-emerald-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
-                Compliance VOS
-              </span>
+      {/* Strict Separation Header Banner + Tokens Contratados & Complemento do Mês */}
+      <div className="bg-[#122215] text-white p-4 sm:p-5 rounded-2xl border border-emerald-800/80 shadow-md space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className="bg-emerald-800/80 p-3 rounded-xl border border-emerald-600/40 shrink-0">
+              <Lock className="w-6 h-6 text-emerald-200" />
             </div>
-            <p className="text-xs text-emerald-200/90 mt-0.5">
-              O caixa dos condomínios é 100% segregado. Este painel cuida exclusivamente da receita e saúde financeira da Administradora VOS.
-            </p>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-black text-sm uppercase text-emerald-300 tracking-wider">3.2 Separação Total de Contas</span>
+                <span className="bg-emerald-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+                  Compliance VOS
+                </span>
+              </div>
+              <p className="text-xs text-emerald-200/90 mt-0.5">
+                O caixa dos condomínios é 100% segregado. Este painel cuida exclusivamente da receita, tokens WhatsApp e saúde financeira da Administradora VOS.
+              </p>
+            </div>
           </div>
+
+          {/* Quadro de Tokens Contratados + Campo ao Lado para Complementar o Mês */}
+          {controleBannerAtivo && (
+            <div className="bg-[#1a331f] border border-emerald-700/70 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
+              <div className="space-y-1 min-w-[180px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                    Tokens Contratados
+                  </span>
+                  <span
+                    className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase ${
+                      controleBannerAtivo.travado
+                        ? 'bg-rose-500 text-white'
+                        : 'bg-emerald-600 text-white'
+                    }`}
+                  >
+                    {controleBannerAtivo.travado ? 'Bloqueado' : 'Liberado'}
+                  </span>
+                </div>
+                {condominios.length > 1 ? (
+                  <select
+                    value={condoTokenId}
+                    onChange={(e) => setCondoTokenId(e.target.value)}
+                    className="w-full bg-[#122215] border border-emerald-700/80 rounded-lg px-2 py-1 text-[11px] font-bold text-white outline-hidden"
+                  >
+                    {condominios.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nome}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <p className="text-xs font-bold text-white truncate">{controleBannerAtivo.condo.nome}</p>
+                )}
+                <div className="flex items-center gap-2 text-[11px] font-mono">
+                  <span className="font-black text-amber-300">
+                    {controleBannerAtivo.tokensContratados} token(s) ({formatarMoeda(controleBannerAtivo.valorTokens)})
+                  </span>
+                  <span className="text-emerald-200/80">
+                    • Saldo: <strong>{controleBannerAtivo.saldoMsgs}/{controleBannerAtivo.franquiaMsgs}</strong>
+                  </span>
+                </div>
+              </div>
+
+              {/* Campo ao lado para incluir mais tokens e complementar o mês */}
+              <div className="sm:border-l sm:border-emerald-700/60 sm:pl-3 space-y-1">
+                <label className="block text-[10px] font-bold text-emerald-200">
+                  Complementar Tokens no Mês (R$ 7,50/un)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    placeholder="+ Qtd"
+                    value={tokensComplementoInput}
+                    onChange={(e) => setTokensComplementoInput(e.target.value)}
+                    className="w-20 px-2.5 py-1.5 bg-[#122215] border border-emerald-700 rounded-lg text-xs font-mono font-bold text-white text-center focus:ring-1 focus:ring-amber-400 outline-hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleComplementarTokensMes}
+                    disabled={(parseInt(tokensComplementoInput, 10) || 0) <= 0}
+                    className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-black text-[11px] rounded-lg cursor-pointer transition shrink-0"
+                  >
+                    + Incluir
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
+
+        {feedbackTokenBanner && (
+          <div className="bg-emerald-700/80 border border-emerald-400/50 text-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
+            <span>{feedbackTokenBanner}</span>
+          </div>
+        )}
       </div>
 
       {/* SubTab 1: 3.2 Caixa & Porquinhos (Centros de Custo) */}
