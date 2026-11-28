@@ -142,7 +142,7 @@ export const Header: React.FC<HeaderProps> = ({
                 }`}
               >
                 <Kanban className="w-3.5 h-3.5 shrink-0" />
-                <span>Controle de Clientes</span>
+                <span>Clientes</span>
               </button>
               <button
                 type="button"
