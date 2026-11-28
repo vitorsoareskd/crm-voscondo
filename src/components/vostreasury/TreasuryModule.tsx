@@ -171,7 +171,7 @@ export const TreasuryModule: React.FC<TreasuryModuleProps> = ({
       nomeCliente: condo.nome,
       cnpj: condo.cnpj,
       planoCobrado: condo.plano || 'Vos Essencial',
-      valorMensalidade: Number(condo.valorFinal) || Number(condo.valorMensalidade) || 0,
+      valorMensalidade: Number(condo.mensalidadeCalculada) || 0,
       wppAtivo: true,
       wppMensalidade: 49.9,
       wppBloqueado: false,

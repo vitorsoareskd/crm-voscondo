@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Condominio, ChamadoBot, Plano } from '../../types';
-import { formatarMoeda } from '../../utils/pricingEngine';
+import { formatarMoeda, calcularMensalidade } from '../../utils/pricingEngine';
 import {
   subscribeToCollection,
   saveDocumentToFirestore,
@@ -141,13 +141,25 @@ export const ControleClientesSaudeSection: React.FC<Props> = ({ condominios }) =
     const mapa = new Map<string, ControleClienteSaude>();
 
     condominios.forEach((c) => {
+      const valorCalculadoPlano = calcularMensalidade(
+        Math.max(1, Number(c.unidades) || 1),
+        c.complexidade || 'Tranquilo',
+        c.plano || 'Vos Essencial',
+        Number(c.fatorAjuste) || 1.0
+      ).valorFinal;
+      const valorBase =
+        Number(c.mensalidadeCalculada) > 0 ? Number(c.mensalidadeCalculada) : valorCalculadoPlano;
+
       const regExistente = registros.find(
         (r) => r.condominioId === c.id || r.id === `CTRL-${c.id}`
       );
       if (regExistente) {
-        mapa.set(regExistente.id, regExistente);
+        mapa.set(regExistente.id, {
+          ...regExistente,
+          valorMensalidade:
+            Number(regExistente.valorMensalidade) > 0 ? regExistente.valorMensalidade : valorBase
+        });
       } else {
-        const valorBase = Number(c.valorFinal) || Number(c.valorMensalidade) || 0;
         mapa.set(`CTRL-${c.id}`, {
           id: `CTRL-${c.id}`,
           condominioId: c.id,
@@ -155,11 +167,11 @@ export const ControleClientesSaudeSection: React.FC<Props> = ({ condominios }) =
           cnpj: c.cnpj,
           planoCobrado: c.plano || 'Vos Essencial',
           valorMensalidade: valorBase,
-          wppAtivo: false,
+          wppAtivo: Boolean(c.possuiWpp),
           wppMensalidade: VALOR_MENSAL_WPP,
           wppBloqueado: false,
           travarAoZerarTokens: true,
-          tokensComprados: 0,
+          tokensComprados: Number(c.tokensContratados) || 0,
           mensagensApiDisparadas: 0,
           acessosApiWpp: 0,
           acessosWppManual: 0,
@@ -577,9 +589,24 @@ export const ControleClientesSaudeSection: React.FC<Props> = ({ condominios }) =
                   <label className="block font-bold text-slate-700 mb-1">Plano Contratado</label>
                   <select
                     value={clienteAtivo.planoCobrado}
-                    onChange={(e) =>
-                      persistirRegistro({ ...clienteAtivo, planoCobrado: e.target.value })
-                    }
+                    onChange={(e) => {
+                      const novoPlano = e.target.value;
+                      const condoVinc = condominios.find((c) => c.id === clienteAtivo.condominioId);
+                      const novoValor =
+                        PLANOS_OPCOES.includes(novoPlano as Plano) && condoVinc
+                          ? calcularMensalidade(
+                              Math.max(1, Number(condoVinc.unidades) || 1),
+                              condoVinc.complexidade || 'Tranquilo',
+                              novoPlano as Plano,
+                              Number(condoVinc.fatorAjuste) || 1.0
+                            ).valorFinal
+                          : clienteAtivo.valorMensalidade;
+                      persistirRegistro({
+                        ...clienteAtivo,
+                        planoCobrado: novoPlano,
+                        valorMensalidade: novoValor
+                      });
+                    }}
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold text-[#1c3220] bg-white"
                   >
                     {PLANOS_OPCOES.map((p) => (
