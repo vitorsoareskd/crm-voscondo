@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { B2BLead, B2BLeadStage, Condominio } from '../../types';
+import { B2BLead, B2BLeadStage, Condominio, CondominioHealthMetrics } from '../../types';
 import { subscribeToCollection, saveCollectionToFirestore } from '../../lib/firebase';
 import { formatarMoeda } from '../../utils/pricingEngine';
 import { ProposalModal } from './ProposalModal';
@@ -19,7 +19,8 @@ import {
   Building2,
   RotateCcw,
   Kanban,
-  UserCheck
+  UserCheck,
+  Award
 } from 'lucide-react';
 
 const STAGES: { id: B2BLeadStage; label: string; badgeColor: string }[] = [
@@ -92,6 +93,116 @@ export const B2BFunnelSection: React.FC<B2BFunnelSectionProps> = ({
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [leadParaExcluir, setLeadParaExcluir] = useState<{ id: string; nome: string } | null>(null);
   const [leadParaExcluirDefinitivo, setLeadParaExcluirDefinitivo] = useState<{ id: string; nome: string } | null>(null);
+
+  // Mandatos & Próximas Eleições (sincronizado com Módulo CS 3 — healthScoreMetrics)
+  const [modalMandatosAberto, setModalMandatosAberto] = useState(false);
+  const [filtroModalMandatos, setFiltroModalMandatos] = useState<'todos' | 'nao_cadastrados' | 'proximos_90'>('todos');
+  const [mandatosCarteira, setMandatosCarteira] = useState<CondominioHealthMetrics[]>(() => {
+    try {
+      const saved = localStorage.getItem('vos_health_score');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const [novoMandatoNome, setNovoMandatoNome] = useState('');
+  const [novoMandatoData, setNovoMandatoData] = useState('');
+  const [novoMandatoSindico, setNovoMandatoSindico] = useState('');
+  const [novoMandatoContato, setNovoMandatoContato] = useState('');
+  const [novoMandatoBairro, setNovoMandatoBairro] = useState('');
+  const [novoMandatoObs, setNovoMandatoObs] = useState('');
+
+  useEffect(() => {
+    const unsub = subscribeToCollection<CondominioHealthMetrics>(
+      'healthScoreMetrics',
+      (data) => {
+        setMandatosCarteira(data);
+        try {
+          localStorage.setItem('vos_health_score', JSON.stringify(data));
+        } catch {}
+      },
+      []
+    );
+    return () => unsub();
+  }, []);
+
+  const salvarMandatosCarteira = (novaLista: CondominioHealthMetrics[]) => {
+    setMandatosCarteira(novaLista);
+    try {
+      localStorage.setItem('vos_health_score', JSON.stringify(novaLista));
+      saveCollectionToFirestore('healthScoreMetrics', novaLista);
+    } catch {}
+  };
+
+  const handleCadastrarMandatoRapido = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!novoMandatoNome.trim()) return;
+    let diasRest = 180;
+    if (novoMandatoData) {
+      const alvo = new Date(`${novoMandatoData}T12:00:00`).getTime();
+      const diff = Math.max(0, Math.ceil((alvo - Date.now()) / (1000 * 60 * 60 * 24)));
+      if (!isNaN(diff)) diasRest = diff;
+    }
+    const genId = `cs-${Date.now()}`;
+    const novo: CondominioHealthMetrics = {
+      id: genId,
+      condominioId: genId,
+      condominioNome: novoMandatoNome.trim(),
+      inadimplenciaPercentual: 0,
+      chamadosAbertos: 0,
+      diasRestantesMandato: diasRest,
+      npsScore: 85,
+      naoCadastrado: true,
+      ...(novoMandatoData ? { dataFimMandato: novoMandatoData } : {}),
+      ...(novoMandatoSindico.trim() ? { sindicoAtualNome: novoMandatoSindico.trim() } : {}),
+      ...(novoMandatoContato.trim() ? { contatoMandato: novoMandatoContato.trim() } : {}),
+      ...(novoMandatoBairro.trim() ? { bairroCidade: novoMandatoBairro.trim() } : {}),
+      ...(novoMandatoObs.trim() ? { observacoesMandato: novoMandatoObs.trim() } : {})
+    };
+    salvarMandatosCarteira([novo, ...mandatosCarteira]);
+    setNovoMandatoNome('');
+    setNovoMandatoData('');
+    setNovoMandatoSindico('');
+    setNovoMandatoContato('');
+    setNovoMandatoBairro('');
+    setNovoMandatoObs('');
+  };
+
+  const enviarMandatoParaFunilSindico = (m: CondominioHealthMetrics) => {
+    const jaExiste = leads.some(
+      (l) => l.nomeCondominio.toLowerCase().trim() === m.condominioNome.toLowerCase().trim()
+    );
+    if (jaExiste) {
+      setSyncNotice(`"${m.condominioNome}" já está no Kanban Síndico!`);
+      setTimeout(() => setSyncNotice(null), 3500);
+      return;
+    }
+    const novoLead: B2BLead = {
+      id: `SIND-${Date.now().toString().slice(-4)}`,
+      nomeCondominio: m.condominioNome,
+      unidades: m.unidadesEstimadas || 24,
+      bairroCidade: m.bairroCidade || 'Curitiba/PR',
+      sindicoNome: m.sindicoAtualNome || 'Síndico Atual',
+      sindicoWhatsapp: m.contatoMandato || '',
+      stage: 'lead_indicacao',
+      dataAssembleia: m.dataFimMandato || undefined,
+      followUpConselhoFeito: false
+    };
+    setLeads((prev) => [novoLead, ...prev]);
+    setSyncNotice(`"${m.condominioNome}" enviado para o Kanban Síndico (Lead / Indicação)!`);
+    setTimeout(() => setSyncNotice(null), 4000);
+    setModalMandatosAberto(false);
+  };
+
+  const mandatosFiltradosModal = [...mandatosCarteira]
+    .filter((m) => {
+      if (filtroModalMandatos === 'nao_cadastrados') return Boolean(m.naoCadastrado);
+      if (filtroModalMandatos === 'proximos_90') return m.diasRestantesMandato <= 90;
+      return true;
+    })
+    .sort((a, b) => (a.diasRestantesMandato ?? 999) - (b.diasRestantesMandato ?? 999));
 
   const adicionarLead = (e: React.FormEvent) => {
     e.preventDefault();
@@ -204,9 +315,19 @@ export const B2BFunnelSection: React.FC<B2BFunnelSectionProps> = ({
               </p>
             </div>
           </div>
-          <span className="text-xs font-bold text-[#2d5a32] bg-[#e8f0e6] px-3.5 py-1.5 rounded-full border border-[#2d5a32]/20 shrink-0">
-            Leads no Kanban Síndico: {leads.length}
-          </span>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setModalMandatosAberto(true)}
+              className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl flex items-center gap-1.5 shadow-xs cursor-pointer transition"
+            >
+              <Award className="w-4 h-4" />
+              <span>Mandatos & Próximas Eleições ({mandatosCarteira.length})</span>
+            </button>
+            <span className="text-xs font-bold text-[#2d5a32] bg-[#e8f0e6] px-3.5 py-1.5 rounded-full border border-[#2d5a32]/20 shrink-0">
+              Leads no Kanban Síndico: {leads.length}
+            </span>
+          </div>
         </div>
 
         {/* Alertas de Assembleias Decisivas e Follow-up com Conselho Fiscal */}
@@ -896,6 +1017,231 @@ export const B2BFunnelSection: React.FC<B2BFunnelSectionProps> = ({
               >
                 Sim, Mover
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Conferir Mandatos & Próximas Eleições (Módulo CS 3 + Prospecções) */}
+      {modalMandatosAberto && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-5xl w-full max-h-[92dvh] overflow-hidden flex flex-col shadow-2xl border border-slate-200">
+            <div className="bg-[#1c3220] text-white px-5 py-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Award className="w-5 h-5 text-amber-300 shrink-0" />
+                <div>
+                  <h3 className="font-black text-sm sm:text-base">
+                    Mandatos de Condomínios & Próximas Eleições
+                  </h3>
+                  <p className="text-[11px] text-emerald-200/80">
+                    Acompanhe sindicâncias prospectadas (não cadastradas) e clientes da base para abordar na próxima eleição
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalMandatosAberto(false)}
+                className="p-1.5 text-emerald-200 hover:text-white hover:bg-emerald-800 rounded-lg cursor-pointer"
+                aria-label="Fechar janela de mandatos"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs flex-1 bg-[#f8faf6]">
+              {/* Cadastro rápido de Condomínio Não Cadastrado */}
+              <form
+                onSubmit={handleCadastrarMandatoRapido}
+                className="bg-white border border-amber-300/80 rounded-2xl p-4 space-y-3 shadow-2xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[#1c3220] flex items-center gap-1.5">
+                    <PlusCircle className="w-4 h-4 text-amber-600" />
+                    <span>Anotar Novo Mandato (Condomínio Não Cadastrado — Próxima Eleição)</span>
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nome do Condomínio *"
+                    value={novoMandatoNome}
+                    onChange={(e) => setNovoMandatoNome(e.target.value)}
+                    className="lg:col-span-2 px-3 py-2 border border-slate-300 rounded-xl font-semibold"
+                  />
+                  <input
+                    type="date"
+                    value={novoMandatoData}
+                    onChange={(e) => setNovoMandatoData(e.target.value)}
+                    title="Data prevista do fim do mandato / eleição"
+                    className="px-2.5 py-2 border border-slate-300 rounded-xl font-mono"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Síndico Atual"
+                    value={novoMandatoSindico}
+                    onChange={(e) => setNovoMandatoSindico(e.target.value)}
+                    className="px-2.5 py-2 border border-slate-300 rounded-xl"
+                  />
+                  <input
+                    type="text"
+                    placeholder="WhatsApp / Contato"
+                    value={novoMandatoContato}
+                    onChange={(e) => setNovoMandatoContato(e.target.value)}
+                    className="px-2.5 py-2 border border-slate-300 rounded-xl font-mono"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Bairro / Cidade"
+                    value={novoMandatoBairro}
+                    onChange={(e) => setNovoMandatoBairro(e.target.value)}
+                    className="px-2.5 py-2 border border-slate-300 rounded-xl"
+                  />
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    placeholder="Observações sobre esta sindicância para a próxima eleição..."
+                    value={novoMandatoObs}
+                    onChange={(e) => setNovoMandatoObs(e.target.value)}
+                    className="flex-1 px-3 py-2 border border-slate-300 rounded-xl"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-[#2d5a32] hover:bg-[#1c3220] text-white font-bold rounded-xl cursor-pointer shrink-0"
+                  >
+                    + Salvar Mandato
+                  </button>
+                </div>
+              </form>
+
+              {/* Filtros */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setFiltroModalMandatos('todos')}
+                    className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                      filtroModalMandatos === 'todos' ? 'bg-[#1c3220] text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    Todos ({mandatosCarteira.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFiltroModalMandatos('nao_cadastrados')}
+                    className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                      filtroModalMandatos === 'nao_cadastrados' ? 'bg-amber-500 text-slate-950' : 'text-slate-600'
+                    }`}
+                  >
+                    Não Cadastrados ({mandatosCarteira.filter((m) => m.naoCadastrado).length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFiltroModalMandatos('proximos_90')}
+                    className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                      filtroModalMandatos === 'proximos_90' ? 'bg-rose-600 text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    Vencendo em até 90 dias ({mandatosCarteira.filter((m) => m.diasRestantesMandato <= 90).length})
+                  </button>
+                </div>
+              </div>
+
+              {/* Lista de Mandatos */}
+              {mandatosFiltradosModal.length === 0 ? (
+                <div className="p-8 text-center border-2 border-dashed border-slate-300 rounded-2xl bg-white text-slate-400">
+                  Nenhum mandato registrado neste filtro. Anote acima ou no <strong>Módulo CS 3 — Mandato do Síndico</strong>.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {mandatosFiltradosModal.map((m) => {
+                    const urgente = m.diasRestantesMandato <= 60;
+                    return (
+                      <div
+                        key={m.condominioId}
+                        className={`p-4 rounded-2xl border bg-white shadow-2xs space-y-2.5 ${
+                          urgente ? 'border-rose-300 bg-rose-50/30' : 'border-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                              {m.naoCadastrado ? (
+                                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 uppercase">
+                                  Não Cadastrado • Prospecção
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 uppercase">
+                                  Cliente Base
+                                </span>
+                              )}
+                              <span
+                                className={`text-[10px] font-mono font-black px-2 py-0.5 rounded-full ${
+                                  urgente
+                                    ? 'bg-rose-600 text-white'
+                                    : m.diasRestantesMandato <= 90
+                                    ? 'bg-amber-500 text-slate-950'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {m.diasRestantesMandato} dias restantes
+                              </span>
+                            </div>
+                            <h4 className="font-black text-sm text-[#1c3220]">{m.condominioNome}</h4>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              salvarMandatosCarteira(
+                                mandatosCarteira.filter((item) => item.condominioId !== m.condominioId)
+                              )
+                            }
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer"
+                            title="Remover mandato"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="space-y-1 text-[11px] text-slate-600">
+                          {m.dataFimMandato && (
+                            <p>
+                              <CalendarClock className="w-3.5 h-3.5 inline mr-1 text-[#2d5a32]" />
+                              <strong>Fim do Mandato / Eleição:</strong>{' '}
+                              <span className="font-mono font-bold text-[#1c3220]">{m.dataFimMandato}</span>
+                            </p>
+                          )}
+                          {(m.sindicoAtualNome || m.contatoMandato) && (
+                            <p>
+                              {m.sindicoAtualNome && <><strong>Síndico:</strong> {m.sindicoAtualNome}</>}
+                              {m.contatoMandato && <> • <strong>Contato:</strong> <span className="font-mono">{m.contatoMandato}</span></>}
+                            </p>
+                          )}
+                          {m.bairroCidade && <p><strong>Local:</strong> {m.bairroCidade}</p>}
+                          {m.observacoesMandato && (
+                            <p className="bg-slate-50 border border-slate-200 rounded-lg p-2 italic text-slate-600">
+                              "{m.observacoesMandato}"
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => enviarMandatoParaFunilSindico(m)}
+                            className="px-3 py-1.5 bg-[#2d5a32] hover:bg-[#1c3220] text-white font-bold rounded-xl text-[11px] flex items-center gap-1.5 cursor-pointer transition"
+                          >
+                            <ArrowRight className="w-3.5 h-3.5" />
+                            <span>Enviar p/ Funil de Síndico</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>

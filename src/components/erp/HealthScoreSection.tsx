@@ -456,6 +456,16 @@ export const HealthScoreSection: React.FC<HealthScoreSectionProps> = ({
       : '85'
   );
 
+  // Estados específicos para Mandato de Condomínio Não Cadastrado (Prospecção / Próxima Eleição)
+  const [tipoOrigemMandato, setTipoOrigemMandato] = useState<'cadastrado' | 'nao_cadastrado'>('cadastrado');
+  const [filtroOrigemMandato, setFiltroOrigemMandato] = useState<'todos' | 'cadastrados' | 'nao_cadastrados'>('todos');
+  const [dataFimMandatoInput, setDataFimMandatoInput] = useState('');
+  const [sindicoAtualInput, setSindicoAtualInput] = useState('');
+  const [contatoMandatoInput, setContatoMandatoInput] = useState('');
+  const [bairroMandatoInput, setBairroMandatoInput] = useState('');
+  const [unidadesMandatoInput, setUnidadesMandatoInput] = useState('');
+  const [obsMandatoInput, setObsMandatoInput] = useState('');
+
   // =========================================================================
   // ESTADOS DO MÓDULO PULSE VOS (BANCO DE PERGUNTAS, GOOGLE FORMS & DISPARO)
   // =========================================================================
@@ -677,7 +687,20 @@ export const HealthScoreSection: React.FC<HealthScoreSectionProps> = ({
     e.preventDefault();
     if (!novoNome.trim()) return;
 
-    const numVal = Number(valorInput) || 0;
+    let numVal = Number(valorInput) || 0;
+    if (mode === 'mandato' && dataFimMandatoInput) {
+      const alvo = new Date(`${dataFimMandatoInput}T12:00:00`).getTime();
+      const hoje = new Date().getTime();
+      const diffDias = Math.max(0, Math.ceil((alvo - hoje) / (1000 * 60 * 60 * 24)));
+      if (!isNaN(diffDias)) numVal = diffDias;
+    }
+
+    const isNaoCadastrado =
+      mode === 'mandato'
+        ? tipoOrigemMandato === 'nao_cadastrado' ||
+          !condominios.some((cd) => cd.nome.toLowerCase().trim() === novoNome.trim().toLowerCase())
+        : false;
+
     const existente = carteira.find(
       (c) => c.condominioNome.toLowerCase() === novoNome.trim().toLowerCase()
     );
@@ -692,7 +715,18 @@ export const HealthScoreSection: React.FC<HealthScoreSectionProps> = ({
           chamadosAbertos: mode === 'sla' ? numVal : c.chamadosAbertos,
           diasRestantesMandato:
             mode === 'mandato' ? numVal : c.diasRestantesMandato,
-          npsScore: mode === 'nps' ? numVal : c.npsScore
+          npsScore: mode === 'nps' ? numVal : c.npsScore,
+          ...(mode === 'mandato'
+            ? {
+                naoCadastrado: isNaoCadastrado,
+                dataFimMandato: dataFimMandatoInput || c.dataFimMandato,
+                sindicoAtualNome: sindicoAtualInput.trim() || c.sindicoAtualNome,
+                contatoMandato: contatoMandatoInput.trim() || c.contatoMandato,
+                bairroCidade: bairroMandatoInput.trim() || c.bairroCidade,
+                unidadesEstimadas: unidadesMandatoInput ? Number(unidadesMandatoInput) : c.unidadesEstimadas,
+                observacoesMandato: obsMandatoInput.trim() || c.observacoesMandato
+              }
+            : {})
         };
       });
       salvarCarteira(atualizada);
@@ -705,11 +739,28 @@ export const HealthScoreSection: React.FC<HealthScoreSectionProps> = ({
         inadimplenciaPercentual: mode === 'inadimplencia' ? numVal : 4.5,
         chamadosAbertos: mode === 'sla' ? numVal : 2,
         diasRestantesMandato: mode === 'mandato' ? numVal : 180,
-        npsScore: mode === 'nps' ? numVal : 85
+        npsScore: mode === 'nps' ? numVal : 85,
+        ...(mode === 'mandato'
+          ? {
+              naoCadastrado: isNaoCadastrado,
+              ...(dataFimMandatoInput ? { dataFimMandato: dataFimMandatoInput } : {}),
+              ...(sindicoAtualInput.trim() ? { sindicoAtualNome: sindicoAtualInput.trim() } : {}),
+              ...(contatoMandatoInput.trim() ? { contatoMandato: contatoMandatoInput.trim() } : {}),
+              ...(bairroMandatoInput.trim() ? { bairroCidade: bairroMandatoInput.trim() } : {}),
+              ...(unidadesMandatoInput ? { unidadesEstimadas: Number(unidadesMandatoInput) } : {}),
+              ...(obsMandatoInput.trim() ? { observacoesMandato: obsMandatoInput.trim() } : {})
+            }
+          : {})
       };
       salvarCarteira([novo, ...carteira]);
     }
     setNovoNome('');
+    setDataFimMandatoInput('');
+    setSindicoAtualInput('');
+    setContatoMandatoInput('');
+    setBairroMandatoInput('');
+    setUnidadesMandatoInput('');
+    setObsMandatoInput('');
   };
 
   const handleUpdateCampo = (
@@ -727,9 +778,15 @@ export const HealthScoreSection: React.FC<HealthScoreSectionProps> = ({
     salvarCarteira(carteira.filter((c) => c.condominioId !== id));
   };
 
-  const carteiraFiltrada = carteira.filter((c) =>
-    c.condominioNome.toLowerCase().includes(busca.toLowerCase())
-  );
+  const carteiraFiltrada = carteira.filter((c) => {
+    const matchBusca = c.condominioNome.toLowerCase().includes(busca.toLowerCase());
+    if (!matchBusca) return false;
+    if (mode === 'mandato') {
+      if (filtroOrigemMandato === 'cadastrados') return !c.naoCadastrado;
+      if (filtroOrigemMandato === 'nao_cadastrados') return Boolean(c.naoCadastrado);
+    }
+    return true;
+  });
 
   // Configuração visual específica de cada um dos 4 módulos separados
   const configModulo = {
@@ -1233,68 +1290,222 @@ export const HealthScoreSection: React.FC<HealthScoreSectionProps> = ({
           {/* Formulário Dedicado ao Módulo Atual */}
           <form
             onSubmit={handleAdicionarOuAtualizar}
-            className="bg-[#f2f5f1] border border-slate-200 p-4 rounded-2xl grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end"
+            className="bg-[#f2f5f1] border border-slate-200 p-4 rounded-2xl space-y-3.5"
           >
-            <div className="md:col-span-5">
-              <label className="text-xs font-bold text-slate-700 block mb-1">
-                Selecionar ou Digitar Condomínio *
-              </label>
-              <div className="relative">
-                <Building2 className="w-4 h-4 text-[#2d5a32] absolute left-3 top-2.5" />
+            {/* Seletor de Origem (somente Módulo CS 3 — Mandato): Cadastrado vs Não Cadastrado (Prospecção) */}
+            {mode === 'mandato' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTipoOrigemMandato('cadastrado');
+                      setNovoNome('');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                      tipoOrigemMandato === 'cadastrado'
+                        ? 'bg-[#2d5a32] text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Condomínio Cadastrado
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTipoOrigemMandato('nao_cadastrado');
+                      setNovoNome('');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                      tipoOrigemMandato === 'nao_cadastrado'
+                        ? 'bg-amber-500 text-slate-950 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    + Condomínio Não Cadastrado (Próxima Eleição)
+                  </button>
+                </div>
+                <span className="text-[11px] text-slate-500 font-medium">
+                  Mandatos anotados aparecem também no botão <strong>Mandatos</strong> do <strong>Funil de Síndico</strong>
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
+              <div className="md:col-span-5">
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  {mode === 'mandato' && tipoOrigemMandato === 'nao_cadastrado'
+                    ? 'Nome do Condomínio Não Cadastrado (Prospecção) *'
+                    : 'Selecionar ou Digitar Condomínio *'}
+                </label>
+                <div className="relative">
+                  <Building2 className="w-4 h-4 text-[#2d5a32] absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    list={mode === 'mandato' && tipoOrigemMandato === 'nao_cadastrado' ? undefined : 'lista-condos-cs'}
+                    required
+                    placeholder={
+                      mode === 'mandato' && tipoOrigemMandato === 'nao_cadastrado'
+                        ? 'Ex: Edifício Água Verde (Prospecção)'
+                        : 'Ex: Residencial Cabral Cruz'
+                    }
+                    value={novoNome}
+                    onChange={(e) => setNovoNome(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-[#2d5a32] outline-hidden"
+                  />
+                  <datalist id="lista-condos-cs">
+                    {condominios.map((c) => (
+                      <option key={c.id} value={c.nome} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+
+              <div className="md:col-span-4">
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  {configModulo.labelInput} *
+                </label>
                 <input
-                  type="text"
-                  list="lista-condos-cs"
+                  type="number"
+                  step={configModulo.step}
                   required
-                  placeholder="Ex: Residencial Cabral Cruz"
-                  value={novoNome}
-                  onChange={(e) => setNovoNome(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-[#2d5a32] outline-hidden"
+                  placeholder={configModulo.placeholderInput}
+                  value={valorInput}
+                  onChange={(e) => setValorInput(e.target.value)}
+                  className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:ring-2 focus:ring-[#2d5a32] outline-hidden font-mono font-bold"
                 />
-                <datalist id="lista-condos-cs">
-                  {condominios.map((c) => (
-                    <option key={c.id} value={c.nome} />
-                  ))}
-                </datalist>
+              </div>
+
+              <div className="md:col-span-3">
+                <button
+                  type="submit"
+                  className="w-full bg-[#2d5a32] hover:bg-[#1c3220] text-white font-bold py-2 px-4 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer min-h-[38px] shadow-xs transition-colors"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>{configModulo.botaoTexto}</span>
+                </button>
               </div>
             </div>
 
-            <div className="md:col-span-4">
-              <label className="text-xs font-bold text-slate-700 block mb-1">
-                {configModulo.labelInput} *
-              </label>
-              <input
-                type="number"
-                step={configModulo.step}
-                required
-                placeholder={configModulo.placeholderInput}
-                value={valorInput}
-                onChange={(e) => setValorInput(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:ring-2 focus:ring-[#2d5a32] outline-hidden font-mono font-bold"
-              />
-            </div>
-
-            <div className="md:col-span-3">
-              <button
-                type="submit"
-                className="w-full bg-[#2d5a32] hover:bg-[#1c3220] text-white font-bold py-2 px-4 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer h-[36px] shadow-xs transition-colors"
-              >
-                <PlusCircle className="w-4 h-4" />
-                <span>{configModulo.botaoTexto}</span>
-              </button>
-            </div>
+            {/* Campos complementares de Prospecção / Eleição (modo Mandato) */}
+            {mode === 'mandato' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 pt-2 border-t border-slate-200/80">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-600 block mb-1">Data Fim Mandato / Eleição</label>
+                  <input
+                    type="date"
+                    value={dataFimMandatoInput}
+                    onChange={(e) => {
+                      setDataFimMandatoInput(e.target.value);
+                      if (e.target.value) {
+                        const alvo = new Date(`${e.target.value}T12:00:00`).getTime();
+                        const diff = Math.max(0, Math.ceil((alvo - Date.now()) / (1000 * 60 * 60 * 24)));
+                        if (!isNaN(diff)) setValorInput(String(diff));
+                      }
+                    }}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-600 block mb-1">Síndico Atual</label>
+                  <input
+                    type="text"
+                    placeholder="Nome do síndico"
+                    value={sindicoAtualInput}
+                    onChange={(e) => setSindicoAtualInput(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-600 block mb-1">WhatsApp / Contato</label>
+                  <input
+                    type="text"
+                    placeholder="41 99999-9999"
+                    value={contatoMandatoInput}
+                    onChange={(e) => setContatoMandatoInput(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-600 block mb-1">Bairro / Cidade</label>
+                  <input
+                    type="text"
+                    placeholder="Ex: Batel - Curitiba"
+                    value={bairroMandatoInput}
+                    onChange={(e) => setBairroMandatoInput(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-600 block mb-1">Unidades (aprox.)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="Ex: 48"
+                    value={unidadesMandatoInput}
+                    onChange={(e) => setUnidadesMandatoInput(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-600 block mb-1">Obs. Próxima Eleição</label>
+                  <input
+                    type="text"
+                    placeholder="Notas da sindicância..."
+                    value={obsMandatoInput}
+                    onChange={(e) => setObsMandatoInput(e.target.value)}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
+            )}
           </form>
 
           {/* Barra de Busca Rápida */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="relative w-full sm:w-80">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                placeholder="Filtrar condomínio na carteira..."
-                value={busca}
-                onChange={(e) => setBusca(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs outline-hidden focus:ring-2 focus:ring-[#2d5a32]"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-72">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  placeholder="Filtrar condomínio na carteira..."
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs outline-hidden focus:ring-2 focus:ring-[#2d5a32]"
+                />
+              </div>
+
+              {mode === 'mandato' && (
+                <div className="flex items-center gap-1 bg-[#f2f5f1] p-1 rounded-xl border border-slate-200 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setFiltroOrigemMandato('todos')}
+                    className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
+                      filtroOrigemMandato === 'todos' ? 'bg-[#1c3220] text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    Todos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFiltroOrigemMandato('cadastrados')}
+                    className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
+                      filtroOrigemMandato === 'cadastrados' ? 'bg-[#2d5a32] text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    Cadastrados
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFiltroOrigemMandato('nao_cadastrados')}
+                    className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
+                      filtroOrigemMandato === 'nao_cadastrados' ? 'bg-amber-500 text-slate-950' : 'text-slate-600'
+                    }`}
+                  >
+                    Não Cadastrados
+                  </button>
+                </div>
+              )}
             </div>
             <span className="text-xs text-slate-500 font-semibold">
               Monitorando <strong>{carteiraFiltrada.length}</strong> condomínios neste indicador
@@ -1329,12 +1540,37 @@ export const HealthScoreSection: React.FC<HealthScoreSectionProps> = ({
                   >
                     <div className="flex justify-between items-start gap-3 mb-4">
                       <div>
-                        <span className="text-[10px] font-mono font-bold text-slate-400 uppercase block">
-                          ID: {c.condominioId}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[10px] font-mono font-bold text-slate-400 uppercase">
+                            ID: {c.condominioId}
+                          </span>
+                          {mode === 'mandato' && c.naoCadastrado && (
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 uppercase">
+                              Não Cadastrado • Prospecção
+                            </span>
+                          )}
+                        </div>
                         <h3 className="text-base font-extrabold text-[#1c3220]">
                           {c.condominioNome}
                         </h3>
+                        {mode === 'mandato' && (c.dataFimMandato || c.sindicoAtualNome || c.contatoMandato || c.observacoesMandato) && (
+                          <div className="mt-1.5 space-y-0.5 text-[11px] text-slate-600">
+                            {c.dataFimMandato && (
+                              <p>
+                                <strong>Fim do Mandato / Eleição:</strong> <span className="font-mono font-bold text-[#1c3220]">{c.dataFimMandato}</span>
+                              </p>
+                            )}
+                            {(c.sindicoAtualNome || c.contatoMandato) && (
+                              <p>
+                                {c.sindicoAtualNome && <><strong>Síndico:</strong> {c.sindicoAtualNome}</>}
+                                {c.contatoMandato && <> • <strong>Contato:</strong> <span className="font-mono">{c.contatoMandato}</span></>}
+                              </p>
+                            )}
+                            {c.observacoesMandato && (
+                              <p className="italic text-slate-500">"{c.observacoesMandato}"</p>
+                            )}
+                          </div>
+                        )}
 
                         {isCritico ? (
                           <span className="inline-flex items-center gap-1 text-xs text-rose-700 font-bold mt-1">

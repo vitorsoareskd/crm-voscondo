@@ -291,6 +291,14 @@ export interface CondominioHealthMetrics {
   chamadosAbertos: number;
   diasRestantesMandato: number;
   npsScore: number; // -100 a 100 ou 0 a 100
+  // Prospecção de Mandatos / Próxima Eleição (Condomínio não cadastrado)
+  naoCadastrado?: boolean;
+  dataFimMandato?: string;
+  sindicoAtualNome?: string;
+  contatoMandato?: string;
+  bairroCidade?: string;
+  unidadesEstimadas?: number;
+  observacoesMandato?: string;
 }
 
 // Chatbot & Mediação de Ocorrências (API WhatsApp do Síndico: 1- Feedback, 2- Reclamação em 4 Passos, 3- Falar com Síndico)
