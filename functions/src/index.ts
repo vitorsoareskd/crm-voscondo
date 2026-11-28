@@ -90,6 +90,95 @@ function formatarDataBR(): string {
   });
 }
 
+interface ControleClienteDoc {
+  wppAtivo?: boolean;
+  wppBloqueado?: boolean;
+  travarAoZerarTokens?: boolean;
+  tokensComprados?: number;
+  mensagensApiDisparadas?: number;
+  mensagensEnviadasManual?: number;
+  acessosApiWpp?: number;
+}
+
+/**
+ * Verifica se o WhatsApp do condomínio/síndico está liberado (sem trava manual e com saldo de tokens se trava automática ativa).
+ */
+async function verificarTravaWppCondominio(condominioId: string): Promise<{
+  bloqueado: boolean;
+  motivo?: string;
+}> {
+  try {
+    const docRef = db.collection('controleClientesSaude').doc(`CTRL-${condominioId}`);
+    const snap = await docRef.get();
+    if (!snap.exists) return { bloqueado: false };
+    const data = (snap.data() as ControleClienteDoc) || {};
+
+    if (data.wppBloqueado === true) {
+      return { bloqueado: true, motivo: 'Trava manual ativada na aba Saúde VOS > Controle.' };
+    }
+
+    if (data.travarAoZerarTokens === true) {
+      const franquia = (Number(data.tokensComprados) || 0) * 100;
+      const usadas = (Number(data.mensagensApiDisparadas) || 0) + (Number(data.mensagensEnviadasManual) || 0);
+      if (franquia > 0 && usadas >= franquia) {
+        return { bloqueado: true, motivo: 'Saldo de tokens de mensagens esgotado.' };
+      }
+      if (franquia === 0 && data.wppAtivo === true) {
+        return { bloqueado: true, motivo: 'Nenhum token de mensagens disponível.' };
+      }
+    }
+  } catch (err) {
+    logger.warn('Erro ao verificar trava Wpp do condomínio:', err);
+  }
+  return { bloqueado: false };
+}
+
+/**
+ * Contabiliza automaticamente cada acesso e mensagem disparada pela Meta API no controle do cliente/síndico.
+ */
+async function registrarConsumoApiWpp(
+  condominioId: string,
+  condominioNome: string,
+  mensagensIncremento: number,
+  acessoIncremento = 0
+): Promise<void> {
+  try {
+    const docId = `CTRL-${condominioId}`;
+    const docRef = db.collection('controleClientesSaude').doc(docId);
+    const snap = await docRef.get();
+
+    if (snap.exists) {
+      await docRef.update({
+        mensagensApiDisparadas: admin.firestore.FieldValue.increment(mensagensIncremento),
+        acessosApiWpp: admin.firestore.FieldValue.increment(acessoIncremento),
+        atualizadoEm: formatarDataBR()
+      });
+    } else {
+      await docRef.set({
+        id: docId,
+        condominioId,
+        nomeCliente: condominioNome,
+        planoCobrado: 'Vos Essencial',
+        valorMensalidade: 0,
+        wppAtivo: true,
+        wppMensalidade: 49.9,
+        wppBloqueado: false,
+        travarAoZerarTokens: false,
+        tokensComprados: 0,
+        mensagensApiDisparadas: mensagensIncremento,
+        acessosApiWpp: acessoIncremento,
+        acessosWppManual: 0,
+        mensagensEnviadasManual: 0,
+        historicoCobrancas: [],
+        historicoTokens: [],
+        atualizadoEm: formatarDataBR()
+      });
+    }
+  } catch (err) {
+    logger.warn('Erro ao contabilizar consumo da API Wpp:', err);
+  }
+}
+
 async function carregarConfigBot(): Promise<BotConfigDoc> {
   try {
     const docSnap = await db.collection('sindicoBotConfig').doc('cfg-bot-01').get();
@@ -337,6 +426,14 @@ export const whatsappWebhook = onRequest(
     const condominioId = remetenteNaBase?.condominioId || config.condominioId || 'COND-101';
     const condominioNome = remetenteNaBase?.condominioNome || config.condominioNome || 'Condomínio';
 
+    // Verifica trava manual ou saldo zerado de tokens antes de disparar qualquer mensagem pela API
+    const trava = await verificarTravaWppCondominio(condominioId);
+    if (trava.bloqueado) {
+      logger.info(`Disparo Wpp bloqueado para ${condominioId}: ${trava.motivo}`);
+      res.sendStatus(200);
+      return;
+    }
+
     try {
       // -------------------------------------------------------------------
       // ROTA A: CLIQUE NOS 3 BOTÕES INTERATIVOS
@@ -347,7 +444,8 @@ export const whatsappWebhook = onRequest(
           estado: 'aguardando_feedback',
           atualizadoEm: agora
         });
-        await sendTextMessage(phoneNumberId, accessToken, fromPhone, MSG_FEEDBACK_INICIO);
+        const r = await sendTextMessage(phoneNumberId, accessToken, fromPhone, MSG_FEEDBACK_INICIO);
+        if (r.ok) await registrarConsumoApiWpp(condominioId, condominioNome, 1, 0);
         res.sendStatus(200);
         return;
       }
@@ -362,7 +460,8 @@ export const whatsappWebhook = onRequest(
           estado: 'aguardando_reclamacao',
           atualizadoEm: agora
         });
-        await sendTextMessage(phoneNumberId, accessToken, fromPhone, MSG_RECLAMACAO_PASSO_1);
+        const r = await sendTextMessage(phoneNumberId, accessToken, fromPhone, MSG_RECLAMACAO_PASSO_1);
+        if (r.ok) await registrarConsumoApiWpp(condominioId, condominioNome, 1, 0);
         res.sendStatus(200);
         return;
       }
@@ -398,7 +497,8 @@ export const whatsappWebhook = onRequest(
           ultimoProtocoloId: protocoloId
         });
 
-        await sendTextMessage(phoneNumberId, accessToken, fromPhone, MSG_FALAR_COMIGO);
+        const r = await sendTextMessage(phoneNumberId, accessToken, fromPhone, MSG_FALAR_COMIGO);
+        if (r.ok) await registrarConsumoApiWpp(condominioId, condominioNome, 1, 0);
         res.sendStatus(200);
         return;
       }
@@ -437,12 +537,13 @@ export const whatsappWebhook = onRequest(
         });
 
         await sessaoRef.set({ telefone: fromPhone, estado: 'menu', atualizadoEm: agora });
-        await sendTextMessage(
+        const r = await sendTextMessage(
           phoneNumberId,
           accessToken,
           fromPhone,
           `Muito obrigado pelo seu feedback! Registramos sob o protocolo *${protocoloId}* para análise da sindicância.`
         );
+        if (r.ok) await registrarConsumoApiWpp(condominioId, condominioNome, 1, 0);
         res.sendStatus(200);
         return;
       }
@@ -513,7 +614,11 @@ export const whatsappWebhook = onRequest(
         });
 
         await sessaoRef.set({ telefone: fromPhone, estado: 'menu', atualizadoEm: agora });
-        await sendTextMessage(phoneNumberId, accessToken, fromPhone, MSG_RECLAMACAO_PASSO_2);
+        const r = await sendTextMessage(phoneNumberId, accessToken, fromPhone, MSG_RECLAMACAO_PASSO_2);
+        const totalDisparadas = (r.ok ? 1 : 0) + (notificacaoEnviada ? 1 : 0);
+        if (totalDisparadas > 0) {
+          await registrarConsumoApiWpp(condominioId, condominioNome, totalDisparadas, 0);
+        }
         res.sendStatus(200);
         return;
       }
@@ -522,13 +627,14 @@ export const whatsappWebhook = onRequest(
       // ROTA PADRÃO: ENVIA SAUDAÇÃO + 3 BOTÕES INTERATIVOS
       // -------------------------------------------------------------------
       await sessaoRef.set({ telefone: fromPhone, estado: 'menu', atualizadoEm: agora });
-      await sendInteractiveButtons(
+      const rMenu = await sendInteractiveButtons(
         phoneNumberId,
         accessToken,
         fromPhone,
         MSG_SAUDACAO_PADRAO,
         BOTOES_MENU_INICIAL
       );
+      if (rMenu.ok) await registrarConsumoApiWpp(condominioId, condominioNome, 1, 1);
       res.sendStatus(200);
     } catch (err) {
       logger.error('Erro ao processar webhook WhatsApp:', err);

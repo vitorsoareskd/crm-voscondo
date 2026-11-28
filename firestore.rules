@@ -74,6 +74,14 @@ rules_version = '2';
 //      - mensagensEnviadasManual: number (required, 0..100000000)
 //      - historicoCobrancas: list (required, <= 500 items)
 //      - atualizadoEm: string (optional, 0..100 chars)
+//      - wppAtivo: bool (optional)
+//      - wppMensalidade: number (optional, 0..100000)
+//      - wppBloqueado: bool (optional)
+//      - travarAoZerarTokens: bool (optional)
+//      - tokensComprados: number (optional, 0..1000000)
+//      - mensagensApiDisparadas: number (optional, 0..100000000)
+//      - acessosApiWpp: number (optional, 0..100000000)
+//      - historicoTokens: list (optional, <= 500 items)
 //
 // 7. CRM, ERP & Treasury Collections:
 //    (servicosExtras, inadimplentes, tarefasGantt, tarefasEquipe, porquinhos,
@@ -137,6 +145,20 @@ service cloud.firestore {
       return !(field in request.resource.data) ||
              request.resource.data[field] == null ||
              request.resource.data[field] is number;
+    }
+
+    function isValidOptionalNumberRange(field, minVal, maxVal) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == null ||
+             (request.resource.data[field] is number &&
+              request.resource.data[field] >= minVal &&
+              request.resource.data[field] <= maxVal);
+    }
+
+    function isValidOptionalBool(field) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == null ||
+             request.resource.data[field] is bool;
     }
 
     function isValidOptionalList(field, maxSize) {
@@ -239,7 +261,15 @@ service cloud.firestore {
                'acessosWppManual',
                'mensagensEnviadasManual',
                'historicoCobrancas',
-               'atualizadoEm'
+               'atualizadoEm',
+               'wppAtivo',
+               'wppMensalidade',
+               'wppBloqueado',
+               'travarAoZerarTokens',
+               'tokensComprados',
+               'mensagensApiDisparadas',
+               'acessosApiWpp',
+               'historicoTokens'
              ]) &&
              hasRequiredFields([
                'id',
@@ -265,7 +295,15 @@ service cloud.firestore {
              request.resource.data.mensagensEnviadasManual >= 0 &&
              request.resource.data.mensagensEnviadasManual <= 100000000 &&
              request.resource.data.historicoCobrancas is list &&
-             request.resource.data.historicoCobrancas.size() <= 500;
+             request.resource.data.historicoCobrancas.size() <= 500 &&
+             isValidOptionalBool('wppAtivo') &&
+             isValidOptionalNumberRange('wppMensalidade', 0, 100000) &&
+             isValidOptionalBool('wppBloqueado') &&
+             isValidOptionalBool('travarAoZerarTokens') &&
+             isValidOptionalNumberRange('tokensComprados', 0, 1000000) &&
+             isValidOptionalNumberRange('mensagensApiDisparadas', 0, 100000000) &&
+             isValidOptionalNumberRange('acessosApiWpp', 0, 100000000) &&
+             isValidOptionalList('historicoTokens', 500);
     }
 
     // ===============================================================
